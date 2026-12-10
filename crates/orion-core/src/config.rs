@@ -26,6 +26,9 @@ pub struct ShellConfig {
     /// Hide the Windows taskbar while Orion runs (Orion replaces it). The
     /// guard puts it back after any exit.
     pub hide_taskbar: bool,
+    /// The Start button opens Orion's own Start (search, pinned, recent).
+    /// Off: it opens the Windows Start menu.
+    pub orion_start: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -33,6 +36,9 @@ pub struct ShellConfig {
 pub struct AppsConfig {
     /// Full paths of executables pinned to the apps island, in order.
     pub pinned: Vec<String>,
+    /// Show the Windows taskbar's pinned apps (until the bar's own list is
+    /// changed from its menu, which copies them into `pinned`).
+    pub from_taskbar: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -93,12 +99,12 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true }
     }
 }
 impl Default for AppsConfig {
     fn default() -> Self {
-        Self { pinned: Vec::new() }
+        Self { pinned: Vec::new(), from_taskbar: true }
     }
 }
 impl Default for GameModeConfig {

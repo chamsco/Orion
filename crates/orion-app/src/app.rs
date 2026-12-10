@@ -1,7 +1,10 @@
 use orion_core::config::{self, parse_hex_color, Config};
 use orion_core::layout::{overlay_height, HitRect as Hit, RegionPlanner, RESERVE_H};
 use orion_core::theme::{hsl, rgb_to_hsl, Rgba, Theme};
-use orion_platform::win::apps::{self, OpenApp};
+use orion_platform::win::apps::{self, IconImage, OpenApp};
+use orion_platform::win::launcher::{self, LaunchItem};
+use orion_platform::win::qs::{self, QsCommand, QsHandle};
+use orion_platform::win::thumbs::Thumbs;
 use orion_platform::win::audio::{self, Meter};
 use orion_platform::win::media::{self, MediaCommand, MediaHandle};
 use orion_platform::win::monitors::{self, Monitor};
@@ -27,9 +30,19 @@ const MENU_W: f32 = 252.0;
 
 struct Entry {
     exe: String,
-    hwnd: Option<RawHwnd>,
+    /// Its open windows, in Z order.
+    hwnds: Vec<RawHwnd>,
     pinned: bool,
+    /// Shortcut to open it with (Windows taskbar pins); else the exe is run.
+    target: Option<String>,
 }
+
+// Window peek card geometry; must match bar.slint.
+const CARD_W: f32 = 196.0;
+const CARD_TITLE: f32 = 30.0;
+const THUMB_H: f32 = 116.0;
+const CARD_GAP: f32 = 10.0;
+const WINS_PAD: f32 = 10.0;
 
 struct Bar {
     ui: BarWindow,
@@ -42,6 +55,21 @@ struct Bar {
     rect: (i32, i32, i32, i32),
     /// Last targets reported by the UI (logical px), for outside-click tests.
     hits: Vec<Hit>,
+    /// Windows shown in the window peek, and their live previews.
+    peek: Vec<(RawHwnd, bool)>,
+    thumbs: Thumbs,
+    /// Start: had keyboard focus since it opened; window to give focus back to.
+    start_focused: bool,
+    prev_fg: Option<RawHwnd>,
+}
+
+/// Start's lists, filled by a worker thread (shell calls are slow).
+#[derive(Default)]
+struct Launch {
+    rev: u64,
+    all: Vec<LaunchItem>,
+    pins: Vec<LaunchItem>,
+    recent: Vec<LaunchItem>,
 }
 
 /// Everything shown in the islands except apps. Compared each tick so the
@@ -80,6 +108,20 @@ struct Texts {
     peek_kind: i32,
     peek_title: String,
     peek_body: String,
+    user_name: String,
+    user_initial: String,
+    dnd: bool,
+    volume: f32,
+    muted: bool,
+    mic_present: bool,
+    mic_muted: bool,
+    wifi_present: bool,
+    wifi_on: bool,
+    wifi_sub: String,
+    wifi_bars: i32,
+    bt_present: bool,
+    bt_on: bool,
+    start_armed: String,
 }
 
 /// A short pop-up in the pill: a new notification, or the timer ending.
@@ -110,7 +152,7 @@ struct App {
     cfg_mtime: Option<SystemTime>,
     bars: Vec<Bar>,
     entries: Vec<Entry>,
-    apps_key: Vec<(String, bool, bool)>,
+    apps_key: Vec<(String, usize, bool)>,
     apps_model: Vec<AppItem>,
     icons: HashMap<String, Option<Image>>,
     media: MediaHandle,
@@ -142,6 +184,21 @@ struct App {
     passthrough_until: Option<Instant>,
     mouse_was_down: bool,
     menu_target: (String, i32),
+    qs: QsHandle,
+    /// Volume set by a drag, shown until the device reports it.
+    vol_override: Option<(f32, Instant)>,
+    launch: Arc<Mutex<Launch>>,
+    launch_rev: u64,
+    launch_tx: std::sync::mpsc::Sender<()>,
+    /// Targets behind Start's lists, in the order shown.
+    start_pins: Vec<String>,
+    start_all: Vec<(String, String)>,
+    start_recent: Vec<(String, String)>,
+    start_results: Vec<String>,
+    start_icons: HashMap<String, Image>,
+    armed: Option<(String, Instant)>,
+    /// Windows taskbar pins: (exe, name, shortcut, icon).
+    taskbar_pins: Vec<(String, String, String, Option<Image>)>,
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -203,6 +260,7 @@ pub fn run() {
             *n.lock().unwrap() = Some(v);
         });
     }
+    let (launch, launch_tx) = spawn_launcher();
     let app: Shared = Rc::new(RefCell::new(App {
         cfg_mtime: mtime(&path),
         cfg,
@@ -240,6 +298,18 @@ pub fn run() {
         passthrough_until: None,
         mouse_was_down: false,
         menu_target: (String::new(), -1),
+        qs: qs::spawn(),
+        vol_override: None,
+        launch,
+        launch_rev: 0,
+        launch_tx,
+        start_pins: Vec::new(),
+        start_all: Vec::new(),
+        start_recent: Vec::new(),
+        start_results: Vec::new(),
+        start_icons: HashMap::new(),
+        armed: None,
+        taskbar_pins: Vec::new(),
     }));
 
     sync_monitors(&app);
@@ -311,6 +381,12 @@ fn apply_theme(ui: &BarWindow, t: &Theme) {
     ui.set_accent_soft(color(t.accent_soft));
     ui.set_text_c(color(t.text));
     ui.set_muted_c(color(t.muted));
+    ui.set_panel_mid(color(t.panel_mid));
+    ui.set_panel_bottom(color(t.panel_bottom));
+    ui.set_card_c(color(t.card));
+    ui.set_tile_on(color(t.tile_on));
+    ui.set_tile_light(color(t.tile_light));
+    ui.set_on_tile(color(t.on_tile));
 }
 
 fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
@@ -331,7 +407,7 @@ fn with_app(w: &Weak<RefCell<App>>, f: impl FnOnce(&mut App)) {
     }
 }
 
-fn make_bar(shared: &Shared, mon: Monitor) -> Bar {
+fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
     let ui = BarWindow::new().expect("create window");
     let weak: Weak<RefCell<App>> = Rc::downgrade(shared);
 
@@ -340,11 +416,134 @@ fn make_bar(shared: &Shared, mon: Monitor) -> Bar {
         ui.on_app_clicked(move |i| {
             with_app(&w, |app| {
                 let Some(e) = app.entries.get(i as usize) else { return };
-                match e.hwnd {
-                    Some(h) => apps::activate(h),
-                    None => launch(&e.exe),
+                match e.hwnds.first() {
+                    // the taskbar's behaviour: clicking the app in front minimises it
+                    Some(&h) if apps::is_foreground(h) => apps::minimize(h),
+                    Some(&h) => apps::activate(h),
+                    None => open_entry(e),
                 }
             })
+        });
+    }
+    {
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_wins_request(move |i| {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| fill_peek(app, idx, &ui, i as usize));
+        });
+        let w = weak.clone();
+        ui.on_win_activate(move |k| {
+            with_app(&w, |app| {
+                if let Some(&(h, _)) = app.bars.get(idx).and_then(|b| b.peek.get(k as usize)) {
+                    apps::activate(h);
+                }
+            })
+        });
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_win_close(move |k| {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| {
+                let Some(bar) = app.bars.get_mut(idx) else { return };
+                if (k as usize) < bar.peek.len() {
+                    let (h, _) = bar.peek.remove(k as usize);
+                    user::close_window(h);
+                }
+                if bar.peek.is_empty() {
+                    ui.invoke_hide_wins();
+                }
+                let i = ui.get_peek_app() as usize;
+                set_peek_model(app, idx, &ui, i);
+            })
+        });
+    }
+    {
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_qs_action(move |a| {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| qs_action(app, &ui, a.as_str()));
+        });
+        let w = weak.clone();
+        ui.on_qs_set_volume(move |v| {
+            with_app(&w, |app| {
+                let v = v.clamp(0.0, 1.0);
+                app.vol_override = Some((v, Instant::now() + Duration::from_millis(1800)));
+                app.qs.send(QsCommand::SetVolume(v));
+                for b in &app.bars {
+                    b.ui.set_volume(v);
+                }
+            })
+        });
+    }
+    {
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_start_opened(move || {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| {
+                let _ = app.launch_tx.send(()); // fresh Recent list
+                let Some(bar) = app.bars.get_mut(idx) else { return };
+                bar.start_focused = false;
+                if let Some(h) = bar.hwnd {
+                    let fg = apps::foreground();
+                    bar.prev_fg = (fg != h && fg != 0).then_some(fg);
+                    overlay::set_activatable(h, true);
+                    overlay::take_focus(h);
+                }
+                ui.invoke_focus_search();
+                app.start_results.clear();
+                ui.set_start_results(slint::ModelRc::default());
+            });
+        });
+        let w = weak.clone();
+        ui.on_start_closed(move || {
+            with_app(&w, |app| {
+                app.armed = None;
+                let Some(bar) = app.bars.get_mut(idx) else { return };
+                if let Some(h) = bar.hwnd {
+                    overlay::set_activatable(h, false);
+                    // Hand the keyboard back if Start still has it.
+                    if overlay::has_focus(h) {
+                        if let Some(p) = bar.prev_fg.take() {
+                            apps::activate(p);
+                        }
+                    }
+                }
+                bar.start_focused = false;
+            });
+        });
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_start_search(move |q| {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| start_search(app, &ui, q.as_str()));
+        });
+        let w = weak.clone();
+        ui.on_start_launch(move |kind, i| {
+            with_app(&w, |app| {
+                let i = i as usize;
+                let target = match kind.as_str() {
+                    "pinned" => app.start_pins.get(i).cloned(),
+                    "results" => app.start_results.get(i).cloned(),
+                    "recent" => app.start_recent.get(i).map(|r| r.1.clone()),
+                    _ => app.start_all.get(i).map(|r| r.1.clone()),
+                };
+                if let Some(t) = target {
+                    // The app opening takes the keyboard; do not hand it back.
+                    for b in &mut app.bars {
+                        b.prev_fg = None;
+                    }
+                    user::open(&t, None);
+                }
+            })
+        });
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_start_power(move |p| {
+            let Some(ui) = me.upgrade() else { return };
+            with_app(&w, |app| start_power(app, &ui, p.as_str()));
         });
     }
     ui.on_start_clicked(apps::open_start);
@@ -402,6 +601,7 @@ fn make_bar(shared: &Shared, mon: Monitor) -> Bar {
         apply_config_to_ui(&ui, &app.cfg);
         ui.set_glow(color(app.glow));
         ui.set_apps(slint::ModelRc::new(slint::VecModel::from(app.apps_model.clone())));
+        ui.set_orion_start(app.cfg.shell.orion_start);
     }
     ui.show().expect("show window");
     Bar {
@@ -413,6 +613,10 @@ fn make_bar(shared: &Shared, mon: Monitor) -> Bar {
         scale: mon.scale,
         rect: (0, 0, 0, 0),
         hits: Vec::new(),
+        peek: Vec::new(),
+        thumbs: Thumbs::default(),
+        start_focused: false,
+        prev_fg: None,
     }
 }
 
@@ -458,6 +662,8 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
         }
         "start" => {
             items.push(header("Start", "taskbar"));
+            items.push(mi("win-start", "Windows Start menu", "taskbar"));
+            items.push(MenuItem { checked: app.cfg.shell.orion_start, ..mi("orion-start", "Use Orion's Start", "grid") });
             items.push(mi("win-settings", "Settings", "settings"));
             items.push(mi("taskmgr", "Task Manager", "activity"));
             items.push(mi("explorer", "File Explorer", "folder"));
@@ -468,8 +674,10 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
             items.push(header(&title, "window-plus"));
             items.push(mi("app-new", "New window", "window-plus"));
             items.push(if e.pinned { mi("app-unpin", "Unpin from the bar", "pin") } else { mi("app-pin", "Pin to the bar", "pin") });
-            if e.hwnd.is_some() {
-                items.push(MenuItem { danger: true, ..mi("app-close", "Close window", "close") });
+            match e.hwnds.len() {
+                0 => {}
+                1 => items.push(MenuItem { danger: true, ..mi("app-close", "Close window", "close") }),
+                _ => items.push(MenuItem { danger: true, ..mi("app-close", "Close all windows", "close") }),
             }
         }
         _ => return,
@@ -523,27 +731,46 @@ fn menu_action(app: &mut App, id: &str) {
         "datetime" => user::open("ms-settings:dateandtime", None),
         "sound" => user::open("ms-settings:sound", None),
         "win-settings" => user::open("ms-settings:", None),
+        "win-start" => apps::open_start(),
+        "orion-start" => {
+            app.cfg.shell.orion_start = !app.cfg.shell.orion_start;
+            save_config(app);
+            for b in &app.bars {
+                b.ui.set_orion_start(app.cfg.shell.orion_start);
+            }
+        }
         "explorer" => user::open("explorer.exe", None),
         "app-new" | "app-pin" | "app-unpin" | "app-close" => {
             let i = app.menu_target.1;
             let Some(e) = app.entries.get(i as usize) else { return };
-            let (exe, hwnd) = (e.exe.clone(), e.hwnd);
+            let (exe, hwnds) = (e.exe.clone(), e.hwnds.clone());
             match id {
                 "app-new" => launch(&exe),
                 "app-close" => {
-                    if let Some(h) = hwnd {
+                    for h in hwnds {
                         user::close_window(h);
                     }
                 }
-                "app-pin" => {
-                    if !app.cfg.apps.pinned.iter().any(|p| p.eq_ignore_ascii_case(&exe)) {
-                        app.cfg.apps.pinned.push(exe);
-                    }
-                    save_config(app);
-                    app.apps_key.clear();
-                }
                 _ => {
-                    app.cfg.apps.pinned.retain(|p| !p.eq_ignore_ascii_case(&exe));
+                    // The bar starts out showing the Windows taskbar pins; the
+                    // first change makes that list Orion's own.
+                    if app.cfg.apps.from_taskbar {
+                        app.cfg.apps.from_taskbar = false;
+                        let mut list: Vec<String> = app.taskbar_pins.iter().map(|p| p.0.clone()).collect();
+                        for p in &app.cfg.apps.pinned {
+                            if !list.iter().any(|q| q.eq_ignore_ascii_case(p)) {
+                                list.push(p.clone());
+                            }
+                        }
+                        app.cfg.apps.pinned = list;
+                    }
+                    if id == "app-pin" {
+                        if !app.cfg.apps.pinned.iter().any(|p| p.eq_ignore_ascii_case(&exe)) {
+                            app.cfg.apps.pinned.push(exe);
+                        }
+                    } else {
+                        app.cfg.apps.pinned.retain(|p| !p.eq_ignore_ascii_case(&exe));
+                    }
                     save_config(app);
                     app.apps_key.clear();
                 }
@@ -559,8 +786,12 @@ fn sync_monitors(shared: &Shared) {
     let len = shared.borrow().bars.len();
     for (i, m) in mons.iter().enumerate() {
         if i >= len {
-            let bar = make_bar(shared, *m);
-            shared.borrow_mut().bars.push(bar);
+            let bar = make_bar(shared, *m, i);
+            let mut app = shared.borrow_mut();
+            app.bars.push(bar);
+            // Push every text again so the new bar gets them.
+            app.texts = Texts::default();
+            app.launch_rev = 0;
         } else {
             let mut app = shared.borrow_mut();
             let bar = &mut app.bars[i];
@@ -646,11 +877,26 @@ fn tick_region(shared: &Shared) {
             overlay::set_region(h, &region, bar.scale);
         }
         bar.hits = rects;
+        sync_thumbs(bar);
+        // Start closes when another window takes the keyboard.
+        if bar.ui.get_start_open() {
+            if let Some(h) = bar.hwnd {
+                if overlay::has_focus(h) {
+                    bar.start_focused = true;
+                } else if bar.start_focused {
+                    bar.prev_fg = None;
+                    bar.ui.invoke_close_start();
+                }
+            }
+        }
     }
 
     // A click outside every island closes open menus and panels (the
     // overlay never sees those clicks, they go to the app underneath).
-    let anything_open = app.bars.iter().any(|b| b.ui.get_menu_open() || b.ui.get_pill_open());
+    let anything_open = app.bars.iter().any(|b| {
+        let u = &b.ui;
+        u.get_menu_open() || u.get_pill_open() || u.get_qs_open() || u.get_start_open() || u.get_wins_open()
+    });
     let down = anything_open && user::mouse_down();
     if down && !app.mouse_was_down {
         let (cx, cy) = user::cursor();
@@ -664,6 +910,11 @@ fn tick_region(shared: &Shared) {
                 b.ui.invoke_close_menu();
                 b.ui.set_pill_open(false);
                 b.ui.set_panel_view(0);
+                b.ui.set_qs_open(false);
+                b.ui.invoke_hide_wins();
+                if b.ui.get_start_open() {
+                    b.ui.invoke_close_start();
+                }
             }
         }
     }
@@ -907,6 +1158,35 @@ fn tick_texts(shared: &Shared) {
         };
     }
 
+    // you, quick settings, Start
+    t.user_initial = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "·".into());
+    t.user_name = if name.is_empty() { "You".into() } else { name.clone() };
+    t.dnd = app.cfg.panel.do_not_disturb;
+    let qs = app.qs.state.lock().unwrap().clone();
+    t.volume = match app.vol_override {
+        Some((v, until)) if now < until => v,
+        _ => qs.volume,
+    };
+    t.muted = qs.muted;
+    t.mic_present = qs.mic_present;
+    t.mic_muted = qs.mic_muted;
+    t.wifi_present = qs.wifi_present;
+    t.wifi_on = qs.wifi_on;
+    t.wifi_sub = if !qs.wifi_on {
+        "Off".into()
+    } else if qs.ssid.is_empty() {
+        if qs.online { "Wired".into() } else { "Not connected".into() }
+    } else {
+        qs.ssid.clone()
+    };
+    t.wifi_bars = if qs.wifi_on && !qs.ssid.is_empty() { qs.bars as i32 } else { -1 };
+    t.bt_present = qs.bt_present;
+    t.bt_on = qs.bt_on;
+    if app.armed.as_ref().is_some_and(|(_, until)| now >= *until) {
+        app.armed = None;
+    }
+    t.start_armed = app.armed.as_ref().map(|a| a.0.clone()).unwrap_or_default();
+
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
         let ui = &bar.ui;
@@ -949,6 +1229,20 @@ fn tick_texts(shared: &Shared) {
         push!(peek_kind, set_peek_kind);
         push!(peek_title, set_peek_title);
         push!(peek_body, set_peek_body);
+        push!(user_name, set_user_name);
+        push!(user_initial, set_user_initial);
+        push!(dnd, set_dnd);
+        push!(volume, set_volume);
+        push!(muted, set_muted);
+        push!(mic_present, set_mic_present);
+        push!(mic_muted, set_mic_muted);
+        push!(wifi_present, set_wifi_present);
+        push!(wifi_on, set_wifi_on);
+        push!(wifi_sub, set_wifi_sub);
+        push!(wifi_bars, set_wifi_bars);
+        push!(bt_present, set_bt_present);
+        push!(bt_on, set_bt_on);
+        push!(start_armed, set_start_armed);
         if old.notif_peek != t.notif_peek || (t.notif_peek && old.peek_title != t.peek_title) {
             ui.set_peek_has_image(peek_image.is_some());
             if let Some(img) = &peek_image {
@@ -992,6 +1286,7 @@ fn tick_slow(shared: &Shared) {
             overlay::enforce(h, x, y, w, hh);
         }
     }
+    update_launch(app);
     refresh_apps(app);
     if wallpaper_changed {
         app.wp_next = Instant::now();
@@ -1043,6 +1338,7 @@ fn reload_config_if_changed(app: &mut App) {
     app.cfg = new;
     for b in &app.bars {
         apply_config_to_ui(&b.ui, &app.cfg);
+        b.ui.set_orion_start(app.cfg.shell.orion_start);
     }
     if recolour {
         app.wp_key.clear();
@@ -1077,6 +1373,11 @@ fn update_game_mode(app: &mut App) {
         if in_game {
             b.ui.set_pill_open(false);
             b.ui.invoke_close_menu();
+            b.ui.set_qs_open(false);
+            b.ui.invoke_hide_wins();
+            if b.ui.get_start_open() {
+                b.ui.invoke_close_start();
+            }
         }
         if let Some(h) = b.hwnd {
             overlay::set_visible(h, !in_game);
@@ -1099,53 +1400,370 @@ fn pretty_name(exe: &str, title: &str) -> String {
 }
 
 fn refresh_apps(app: &mut App) {
-    let open: Vec<OpenApp> = apps::list_open();
+    let wins: Vec<OpenApp> = apps::list_windows();
     let fg = game::foreground_exe_name();
-    let mut entries: Vec<(Entry, String)> = Vec::new();
-    for p in &app.cfg.apps.pinned {
-        let w = open.iter().find(|o| o.exe.eq_ignore_ascii_case(p));
-        entries.push((Entry { exe: p.clone(), hwnd: w.map(|o| o.hwnd), pinned: true }, pretty_name(p, "")));
-    }
-    for o in open {
-        if !entries.iter().any(|(e, _)| e.exe.eq_ignore_ascii_case(&o.exe)) {
-            let name = pretty_name(&o.exe, &o.title);
-            entries.push((Entry { exe: o.exe, hwnd: Some(o.hwnd), pinned: false }, name));
+    // (entry, name, icon from the shortcut)
+    let mut entries: Vec<(Entry, String, Option<Image>)> = Vec::new();
+    let windows_of = |exe: &str| -> Vec<RawHwnd> { wins.iter().filter(|o| o.exe.eq_ignore_ascii_case(exe)).map(|o| o.hwnd).collect() };
+    if app.cfg.apps.from_taskbar {
+        for (exe, name, lnk, icon) in &app.taskbar_pins {
+            let e = Entry { exe: exe.clone(), hwnds: windows_of(exe), pinned: true, target: Some(lnk.clone()) };
+            entries.push((e, name.clone(), icon.clone()));
         }
     }
-    let key: Vec<(String, bool, bool)> = entries
+    for p in &app.cfg.apps.pinned {
+        if entries.iter().any(|(e, _, _)| e.exe.eq_ignore_ascii_case(p)) {
+            continue;
+        }
+        entries.push((Entry { exe: p.clone(), hwnds: windows_of(p), pinned: true, target: None }, pretty_name(p, ""), None));
+    }
+    for o in &wins {
+        if !entries.iter().any(|(e, _, _)| e.exe.eq_ignore_ascii_case(&o.exe)) {
+            let name = pretty_name(&o.exe, &o.title);
+            entries.push((Entry { exe: o.exe.clone(), hwnds: windows_of(&o.exe), pinned: false, target: None }, name, None));
+        }
+    }
+    let key: Vec<(String, usize, bool)> = entries
         .iter()
-        .map(|(e, _)| (e.exe.clone(), e.hwnd.is_some(), fg.as_deref() == Some(file_name_lower(&e.exe).as_str())))
+        .map(|(e, _, _)| (e.exe.clone(), e.hwnds.len(), fg.as_deref() == Some(file_name_lower(&e.exe).as_str())))
         .collect();
     if key == app.apps_key {
         // Window handles can change without the key changing.
-        for ((e, _), old) in entries.into_iter().zip(app.entries.iter_mut()) {
-            old.hwnd = e.hwnd;
+        for ((e, _, _), old) in entries.into_iter().zip(app.entries.iter_mut()) {
+            old.hwnds = e.hwnds;
         }
         return;
     }
     let items: Vec<AppItem> = key
         .iter()
         .zip(&entries)
-        .map(|((exe, running, active), (_, name))| {
-            let icon = app
-                .icons
-                .entry(exe.to_lowercase())
-                .or_insert_with(|| apps::icon_rgba(exe).map(|i| rgba_image(i.width, i.height, &i.rgba)))
-                .clone();
+        .map(|((exe, n, active), (_, name, lnk_icon))| {
+            let icon = lnk_icon.clone().or_else(|| {
+                app.icons
+                    .entry(exe.to_lowercase())
+                    .or_insert_with(|| apps::icon_rgba(exe).map(|i| rgba_image(i.width, i.height, &i.rgba)))
+                    .clone()
+            });
             AppItem {
                 has_icon: icon.is_some(),
                 icon: icon.unwrap_or_default(),
                 title: SharedString::from(name.as_str()),
-                running: *running,
+                running: *n > 0,
                 active: *active,
+                windows: *n as i32,
             }
         })
         .collect();
     app.apps_key = key;
-    app.entries = entries.into_iter().map(|(e, _)| e).collect();
+    app.entries = entries.into_iter().map(|(e, _, _)| e).collect();
     app.apps_model = items.clone();
     for bar in &app.bars {
         bar.ui.set_apps(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+    }
+}
+
+fn open_entry(e: &Entry) {
+    match &e.target {
+        Some(t) => user::open(t, None),
+        None => launch(&e.exe),
+    }
+}
+
+// ---------------------------------------------------------------- window peek
+
+/// Fill the window peek of bar `idx` with the windows of app `i`.
+fn fill_peek(app: &mut App, idx: usize, ui: &BarWindow, i: usize) {
+    let Some(e) = app.entries.get(i) else { return };
+    let exe = e.exe.clone();
+    let wins: Vec<(RawHwnd, bool)> = apps::list_windows()
+        .into_iter()
+        .filter(|o| o.exe.eq_ignore_ascii_case(&exe))
+        .map(|o| (o.hwnd, o.minimized))
+        .collect();
+    if let Some(bar) = app.bars.get_mut(idx) {
+        bar.peek = wins;
+    }
+    set_peek_model(app, idx, ui, i);
+}
+
+fn set_peek_model(app: &mut App, idx: usize, ui: &BarWindow, i: usize) {
+    let Some(bar) = app.bars.get(idx) else { return };
+    let icon = app.apps_model.get(i).filter(|a| a.has_icon).map(|a| a.icon.clone());
+    let titles: HashMap<RawHwnd, String> = apps::list_windows().into_iter().map(|o| (o.hwnd, o.title)).collect();
+    let items: Vec<WinItem> = bar
+        .peek
+        .iter()
+        .map(|&(h, minimized)| WinItem {
+            title: titles.get(&h).cloned().unwrap_or_default().into(),
+            has_icon: icon.is_some(),
+            icon: icon.clone().unwrap_or_default(),
+            minimized,
+        })
+        .collect();
+    ui.set_wins(slint::ModelRc::new(slint::VecModel::from(items)));
+}
+
+/// Live previews in the peek's cards, once the peek has settled.
+fn sync_thumbs(bar: &mut Bar) {
+    let Some(dest) = bar.hwnd else { return };
+    let ui = &bar.ui;
+    if !(ui.get_wins_open() && ui.get_wins_ready()) || bar.peek.is_empty() {
+        bar.thumbs.sync(dest, &[]);
+        return;
+    }
+    let (x0, y0) = (ui.get_wins_x_t(), ui.get_wins_y_t());
+    let cols = ui.get_wins_cols().max(1) as usize;
+    let s = bar.scale;
+    let wanted: Vec<(RawHwnd, (i32, i32, i32, i32))> = bar
+        .peek
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, minimized))| !minimized)
+        .map(|(k, &(h, _))| {
+            let (c, r) = ((k % cols) as f32, (k / cols) as f32);
+            let x = x0 + WINS_PAD + c * (CARD_W + CARD_GAP) + 4.0 + 6.0;
+            let y = y0 + WINS_PAD + r * (CARD_TITLE + THUMB_H + CARD_GAP) + CARD_TITLE + 6.0;
+            let (w, hh) = (CARD_W - 8.0 - 12.0, THUMB_H - 4.0 - 12.0);
+            (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
+        })
+        .collect();
+    bar.thumbs.sync(dest, &wanted);
+}
+
+// ---------------------------------------------------------------- quick settings
+
+fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
+    let st = app.qs.state.lock().unwrap().clone();
+    let mut close = false;
+    match a {
+        "dnd" => {
+            app.cfg.panel.do_not_disturb = !app.cfg.panel.do_not_disturb;
+            save_config(app);
+        }
+        "settings" => {
+            user::open("ms-settings:", None);
+            close = true;
+        }
+        "account" => {
+            user::open("ms-settings:yourinfo", None);
+            close = true;
+        }
+        "wifi" => app.qs.send(QsCommand::SetWifi(!st.wifi_on)),
+        "bt" => app.qs.send(QsCommand::SetBluetooth(!st.bt_on)),
+        "wifi-more" => {
+            user::open("ms-settings:network-wifi", None);
+            close = true;
+        }
+        "bt-more" => {
+            user::open("ms-settings:bluetooth", None);
+            close = true;
+        }
+        "mute" => app.qs.send(QsCommand::ToggleMute),
+        "mic" => app.qs.send(QsCommand::ToggleMic),
+        "snip" => {
+            user::open("ms-screenclip:", None);
+            close = true;
+        }
+        // No public switch for these: open their settings page.
+        "night" => {
+            user::open("ms-settings:nightlight", None);
+            close = true;
+        }
+        "output" => {
+            user::open("ms-settings:sound", None);
+            close = true;
+        }
+        "lock" => {
+            close = true;
+            qs::lock();
+        }
+        other => tracing::debug!("qs action {other}"),
+    }
+    if close {
+        ui.set_qs_open(false);
+    }
+}
+
+// ---------------------------------------------------------------- Start
+
+fn spawn_launcher() -> (Arc<Mutex<Launch>>, std::sync::mpsc::Sender<()>) {
+    let data = Arc::new(Mutex::new(Launch::default()));
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let d = data.clone();
+    let _ = std::thread::Builder::new().name("orion-launcher".into()).spawn(move || {
+        launcher::init_thread();
+        let mut all_at: Option<Instant> = None;
+        loop {
+            let pins = launcher::taskbar_pins(32);
+            let recent = launcher::recent(6, 24);
+            {
+                let mut g = d.lock().unwrap();
+                g.pins = pins;
+                g.recent = recent;
+                g.rev += 1;
+            }
+            // The full app list is slower to build; refresh it now and then.
+            if all_at.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                let all = launcher::all_apps(24);
+                all_at = Some(Instant::now());
+                let mut g = d.lock().unwrap();
+                g.all = all;
+                g.rev += 1;
+            }
+            match rx.recv_timeout(Duration::from_secs(120)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                _ => while rx.try_recv().is_ok() {},
+            }
+        }
+    });
+    (data, tx)
+}
+
+fn icon_of(cache: &mut HashMap<String, Image>, key: &str, icon: &Option<IconImage>) -> Option<Image> {
+    if let Some(i) = cache.get(key) {
+        return Some(i.clone());
+    }
+    let i = icon.as_ref()?;
+    let img = rgba_image(i.width, i.height, &i.rgba);
+    cache.insert(key.to_string(), img.clone());
+    Some(img)
+}
+
+fn when_text(t: Option<SystemTime>) -> String {
+    let Some(t) = t else { return String::new() };
+    let secs = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
+    match secs {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{} min", secs / 60),
+        3600..=86_399 => format!("{} h", secs / 3600),
+        86_400..=172_799 => "yesterday".into(),
+        _ => format!("{} days", secs / 86_400),
+    }
+}
+
+/// Copy the worker's lists into Start (and the bar's default pins).
+fn update_launch(app: &mut App) {
+    let g = app.launch.lock().unwrap();
+    if g.rev == app.launch_rev {
+        return;
+    }
+    app.launch_rev = g.rev;
+    let cache = &mut app.start_icons;
+    let to_app = |cache: &mut HashMap<String, Image>, l: &LaunchItem| {
+        let icon = icon_of(cache, &l.target, &l.icon);
+        StartApp { name: l.name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+    };
+    let pins_src: Vec<&LaunchItem> = if g.pins.is_empty() { g.all.iter().take(18).collect() } else { g.pins.iter().collect() };
+    let pinned: Vec<StartApp> = pins_src.iter().map(|l| to_app(cache, l)).collect();
+    let all: Vec<StartApp> = g.all.iter().map(|l| to_app(cache, l)).collect();
+    let recent: Vec<RecentItem> = g
+        .recent
+        .iter()
+        .map(|l| {
+            let icon = icon_of(cache, &l.target, &l.icon);
+            let when = when_text(l.when);
+            let sub = match (l.detail.is_empty(), when.is_empty()) {
+                (false, false) => format!("{} · {}", l.detail, when),
+                (false, true) => l.detail.clone(),
+                _ => when,
+            };
+            RecentItem { name: l.name.clone().into(), sub: sub.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+        })
+        .collect();
+    app.start_pins = pins_src.iter().map(|l| l.target.clone()).collect();
+    app.start_all = g.all.iter().map(|l| (l.name.clone(), l.target.clone())).collect();
+    app.start_recent = g.recent.iter().map(|l| (l.name.clone(), l.target.clone())).collect();
+    let tb: Vec<(String, String, String, Option<Image>)> = g
+        .pins
+        .iter()
+        .filter_map(|l| {
+            let exe = l.exe.clone()?;
+            Some((exe, l.name.clone(), l.target.clone(), icon_of(cache, &l.target, &l.icon)))
+        })
+        .collect();
+    drop(g);
+    let pins_changed = tb.iter().map(|p| &p.0).ne(app.taskbar_pins.iter().map(|p| &p.0));
+    app.taskbar_pins = tb;
+    if pins_changed {
+        app.apps_key.clear();
+    }
+    for b in &app.bars {
+        b.ui.set_start_pinned(slint::ModelRc::new(slint::VecModel::from(pinned.clone())));
+        b.ui.set_start_all(slint::ModelRc::new(slint::VecModel::from(all.clone())));
+        b.ui.set_start_recent(slint::ModelRc::new(slint::VecModel::from(recent.clone())));
+    }
+}
+
+/// Apps whose name starts with the query first, then word starts, then
+/// anywhere; recent files after apps.
+fn start_search(app: &mut App, ui: &BarWindow, q: &str) {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        app.start_results.clear();
+        ui.set_start_results(slint::ModelRc::default());
+        return;
+    }
+    let rank = |name: &str| -> Option<u8> {
+        let n = name.to_lowercase();
+        if n.starts_with(&q) {
+            Some(0)
+        } else if n.split([' ', '-', '_', '.']).any(|w| w.starts_with(&q)) {
+            Some(1)
+        } else if n.contains(&q) {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let mut hits: Vec<(u8, usize, String, String)> = app
+        .start_all
+        .iter()
+        .filter_map(|(name, target)| rank(name).map(|r| (r, name.len(), name.clone(), target.clone())))
+        .collect();
+    hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    hits.truncate(7);
+    for (name, target) in &app.start_recent {
+        if hits.len() >= 7 {
+            break;
+        }
+        if let Some(r) = rank(name) {
+            hits.push((r + 10, 0, name.clone(), target.clone()));
+        }
+    }
+    let items: Vec<StartApp> = hits
+        .iter()
+        .map(|(_, _, name, target)| {
+            let icon = app.start_icons.get(target).cloned();
+            StartApp { name: name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+        })
+        .collect();
+    app.start_results = hits.into_iter().map(|h| h.3).collect();
+    ui.set_start_results(slint::ModelRc::new(slint::VecModel::from(items)));
+}
+
+/// Lock and sleep act at once; restart and shut down need a second click
+/// within a few seconds.
+fn start_power(app: &mut App, ui: &BarWindow, p: &str) {
+    match p {
+        "lock" => {
+            ui.invoke_close_start();
+            qs::lock();
+        }
+        "sleep" => {
+            ui.invoke_close_start();
+            qs::sleep();
+        }
+        "restart" | "shutdown" => {
+            let now = Instant::now();
+            if app.armed.as_ref().is_some_and(|(a, until)| a == p && now < *until) {
+                app.armed = None;
+                tracing::info!("power: {p}");
+                qs::power(p == "restart");
+            } else {
+                app.armed = Some((p.to_string(), now + Duration::from_secs(3)));
+            }
+        }
+        _ => {}
     }
 }
 

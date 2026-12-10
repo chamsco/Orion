@@ -61,3 +61,26 @@ pub fn set_region(h: RawHwnd, regions: &[HitRect], scale: f32) {
         }
     }
 }
+
+/// Let the overlay take keyboard focus (for Start's search box) or not.
+/// Normally it never activates, so clicking the bar never steals focus.
+pub fn set_activatable(h: RawHwnd, on: bool) {
+    let hw = hwnd(h);
+    unsafe {
+        let ex = GetWindowLongPtrW(hw, GWL_EXSTYLE) as u32;
+        let new = if on { ex & !WS_EX_NOACTIVATE.0 } else { ex | WS_EX_NOACTIVATE.0 };
+        if new != ex {
+            SetWindowLongPtrW(hw, GWL_EXSTYLE, new as isize);
+        }
+    }
+}
+
+/// Bring the overlay to the foreground so typing reaches it. Allowed right
+/// after the user clicked it.
+pub fn take_focus(h: RawHwnd) {
+    super::apps::activate(h);
+}
+
+pub fn has_focus(h: RawHwnd) -> bool {
+    unsafe { GetForegroundWindow().0 as isize == h }
+}

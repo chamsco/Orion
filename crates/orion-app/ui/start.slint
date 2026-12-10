@@ -1,0 +1,456 @@
+// Orion's Start: what the pill turns into when the Windows logo is clicked.
+// Search box on top, pinned apps, recent files, and the power row.
+import { Palette, Icon, Avatar } from "parts.slint";
+
+export struct StartApp {
+    name: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export struct RecentItem {
+    name: string,
+    sub: string,
+    icon: image,
+    has-icon: bool,
+}
+
+component AppIcon inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <color> fill;
+    if root.has-icon: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.icon;
+        image-fit: contain;
+    }
+    if !root.has-icon: Rectangle {
+        border-radius: parent.width / 4;
+        background: root.fill;
+    }
+}
+
+component PowerButton inherits Rectangle {
+    in property <string> icon;
+    in property <Palette> pal;
+    in property <bool> armed;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: root.armed ? #ff7a7a40 : ta.has-hover ? #ffffff1c : transparent;
+    animate background { duration: 140ms; }
+    Icon {
+        x: 9px;
+        y: 9px;
+        name: root.icon;
+        tint: root.armed ? #ff7a7a : root.pal.text;
+        stroke-w: 1.6px;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component StartPanel inherits Rectangle {
+    in property <Palette> pal;
+    in property <[StartApp]> pinned;
+    in property <[StartApp]> results;
+    in property <[StartApp]> all-apps;
+    in property <[RecentItem]> recent;
+    in property <string> name;
+    in property <string> initial;
+    in property <image> picture;
+    in property <bool> has-picture;
+    // "restart" or "shutdown" while waiting for the confirming second click
+    in property <string> armed;
+    in-out property <string> query;
+    in-out property <int> view: 0; // 0 home, 1 all apps
+    in-out property <int> sel: 0;
+    callback search-edited(string);
+    callback launch(string, int);
+    callback power(string);
+    callback close();
+
+    public function focus-search() {
+        search.focus();
+    }
+    public function reset() {
+        root.query = "";
+        root.view = 0;
+        root.sel = 0;
+    }
+
+    property <length> pad: 18px;
+    property <length> cell-w: (root.width - 2 * root.pad) / 6;
+    property <length> foot-h: 52px;
+    property <int> pin-rows: clamp(ceil(root.pinned.length / 6), 1, 3);
+    property <int> rec-rows: clamp(ceil(min(6, root.recent.length) / 2), 1, 3);
+    // height that fits the home view without empty space
+    out property <length> content-h: 58px + 22px + root.pin-rows * 80px + 32px + root.rec-rows * 46px + 8px + root.foot-h + 26px;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.query != "") {
+                    root.query = "";
+                    root.sel = 0;
+                    root.search-edited("");
+                } else if (root.view != 0) {
+                    root.view = 0;
+                } else {
+                    root.close();
+                }
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                root.sel = min(root.sel + 1, max(0, root.results.length - 1));
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                root.sel = max(root.sel - 1, 0);
+                return accept;
+            }
+            reject
+        }
+
+        // ---- search row ----
+        Icon {
+            x: root.pad + 4px;
+            y: 22px;
+            name: "search";
+            tint: root.pal.muted;
+            stroke-w: 1.6px;
+        }
+        if root.query == "": Text {
+            x: root.pad + 32px;
+            y: 18px;
+            height: 24px;
+            text: "Search apps, files and settings";
+            color: root.pal.muted;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+        search := TextInput {
+            x: root.pad + 32px;
+            y: 18px;
+            width: root.width - 2 * root.pad - 32px - 48px;
+            height: 24px;
+            text <=> root.query;
+            color: root.pal.text;
+            font-size: 15px;
+            single-line: true;
+            vertical-alignment: center;
+            edited => {
+                root.sel = 0;
+                root.search-edited(self.text);
+            }
+            accepted => {
+                if (root.query != "" && root.results.length > 0) {
+                    root.launch("results", root.sel);
+                }
+            }
+        }
+        Rectangle {
+            x: root.width - root.pad - 34px;
+            y: 18px;
+            width: 34px;
+            height: 22px;
+            border-radius: 7px;
+            background: #ffffff14;
+            Text {
+                text: "esc";
+                color: root.pal.muted;
+                font-size: 11px;
+                font-weight: 650;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { clicked => { root.close(); } }
+        }
+
+        // ---- home: pinned + recent ----
+        if root.query == "" && root.view == 0: Rectangle {
+            y: 58px;
+            height: root.height - 58px - root.foot-h - 14px;
+            Text {
+                x: root.pad + 4px;
+                y: 0;
+                text: "Pinned";
+                color: root.pal.muted;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            Rectangle {
+                x: root.width - root.pad - self.width;
+                y: -4px;
+                width: all-row.preferred-width;
+                height: 22px;
+                border-radius: 8px;
+                background: all-ta.has-hover ? #ffffff12 : transparent;
+                all-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 2px;
+                    Text {
+                        text: "All apps";
+                        color: root.pal.muted;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 14px;
+                        Icon {
+                            y: (parent.height - 14px) / 2;
+                            width: 14px;
+                            height: 14px;
+                            name: "chevron";
+                            tint: root.pal.muted;
+                            stroke-w: 1.6px;
+                        }
+                    }
+                }
+                all-ta := TouchArea { clicked => { root.view = 1; } }
+            }
+            for app[i] in root.pinned: Rectangle {
+                visible: i < 18;
+                x: root.pad + mod(i, 6) * root.cell-w;
+                y: 22px + floor(i / 6) * 80px;
+                width: root.cell-w;
+                height: 76px;
+                border-radius: 12px;
+                background: pta.has-hover ? #ffffff12 : transparent;
+                AppIcon {
+                    x: (parent.width - 36px) / 2;
+                    y: 8px;
+                    width: 36px;
+                    height: 36px;
+                    icon: app.icon;
+                    has-icon: app.has-icon;
+                    fill: root.pal.accent-soft;
+                }
+                Text {
+                    x: 4px;
+                    y: 50px;
+                    width: parent.width - 8px;
+                    text: app.name;
+                    color: root.pal.text;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                pta := TouchArea { clicked => { root.launch("pinned", i); } }
+            }
+            Text {
+                x: root.pad + 4px;
+                y: 22px + root.pin-rows * 80px + 8px;
+                text: "Recent";
+                color: root.pal.muted;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            for r[k] in root.recent: Rectangle {
+                visible: k < 6;
+                x: root.pad + mod(k, 2) * (root.width - 2 * root.pad) / 2;
+                y: 22px + root.pin-rows * 80px + 32px + floor(k / 2) * 46px;
+                width: (root.width - 2 * root.pad) / 2 - 6px;
+                height: 44px;
+                border-radius: 10px;
+                background: rta.has-hover ? #ffffff12 : transparent;
+                AppIcon {
+                    x: 8px;
+                    y: 8px;
+                    width: 28px;
+                    height: 28px;
+                    icon: r.icon;
+                    has-icon: r.has-icon;
+                    fill: root.pal.accent-soft;
+                }
+                Text {
+                    x: 46px;
+                    y: 5px;
+                    width: parent.width - 52px;
+                    text: r.name;
+                    color: root.pal.text;
+                    font-size: 13px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    x: 46px;
+                    y: 23px;
+                    text: r.sub;
+                    color: root.pal.muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+                rta := TouchArea { clicked => { root.launch("recent", k); } }
+            }
+        }
+
+        // ---- search results ----
+        if root.query != "": Rectangle {
+            y: 58px;
+            height: root.height - 58px - root.foot-h - 14px;
+            Text {
+                x: root.pad + 4px;
+                y: 0;
+                text: root.results.length > 0 ? "Best matches" : "No matching apps";
+                color: root.pal.muted;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            for a[k] in root.results: Rectangle {
+                visible: k < 9;
+                x: root.pad - 6px;
+                y: 22px + k * 44px;
+                width: root.width - 2 * root.pad + 12px;
+                height: 42px;
+                border-radius: 12px;
+                background: k == root.sel ? #ffffff1c : sta.has-hover ? #ffffff10 : transparent;
+                AppIcon {
+                    x: 10px;
+                    y: 7px;
+                    width: 28px;
+                    height: 28px;
+                    icon: a.icon;
+                    has-icon: a.has-icon;
+                    fill: root.pal.accent-soft;
+                }
+                Text {
+                    x: 48px;
+                    width: parent.width - 60px;
+                    height: parent.height;
+                    text: a.name;
+                    color: root.pal.text;
+                    font-size: 13.5px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if k == root.sel: Text {
+                    x: parent.width - self.width - 14px;
+                    height: parent.height;
+                    text: "Enter";
+                    color: root.pal.muted;
+                    font-size: 11px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                }
+                sta := TouchArea { clicked => { root.launch("results", k); } }
+            }
+        }
+
+        // ---- all apps ----
+        if root.query == "" && root.view == 1: Rectangle {
+            y: 52px;
+            height: root.height - 52px - root.foot-h - 14px;
+            Rectangle {
+                x: root.pad - 4px;
+                y: 0;
+                width: back.preferred-width;
+                height: 26px;
+                border-radius: 8px;
+                background: bta.has-hover ? #ffffff12 : transparent;
+                back := HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    Rectangle {
+                        width: 16px;
+                        Icon {
+                            y: (parent.height - 16px) / 2;
+                            name: "back";
+                            tint: root.pal.text;
+                            stroke-w: 1.7px;
+                        }
+                    }
+                    Text {
+                        text: "All apps";
+                        color: root.pal.text;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                bta := TouchArea { clicked => { root.view = 0; } }
+            }
+            Flickable {
+                x: root.pad - 6px;
+                y: 32px;
+                width: root.width - 2 * root.pad + 12px;
+                height: parent.height - 32px;
+                content-height: root.all-apps.length * 42px;
+                for a[k] in root.all-apps: Rectangle {
+                    y: k * 42px;
+                    width: parent.width;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: ata.has-hover ? #ffffff12 : transparent;
+                    AppIcon {
+                        x: 10px;
+                        y: 7px;
+                        width: 26px;
+                        height: 26px;
+                        icon: a.icon;
+                        has-icon: a.has-icon;
+                        fill: root.pal.accent-soft;
+                    }
+                    Text {
+                        x: 46px;
+                        width: parent.width - 56px;
+                        height: parent.height;
+                        text: a.name;
+                        color: root.pal.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    ata := TouchArea { clicked => { root.launch("all", k); } }
+                }
+            }
+        }
+
+        // ---- footer: you + power ----
+        Rectangle {
+            x: 12px;
+            y: root.height - root.foot-h - 12px;
+            width: root.width - 24px;
+            height: root.foot-h;
+            border-radius: 18px;
+            background: #ffffff0a;
+            Avatar {
+                x: 14px;
+                y: (parent.height - 30px) / 2;
+                width: 30px;
+                height: 30px;
+                picture: root.picture;
+                has-picture: root.has-picture;
+                initial: root.initial;
+                fill: root.pal.tile-on;
+                fg: root.pal.on-tile;
+            }
+            Text {
+                x: 54px;
+                height: parent.height;
+                text: root.armed == "restart" ? "Click again to restart" : root.armed == "shutdown" ? "Click again to shut down" : root.name;
+                color: root.armed != "" ? #ff9a9a : root.pal.text;
+                font-size: 13.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            HorizontalLayout {
+                x: parent.width - self.preferred-width - 10px;
+                y: (parent.height - 34px) / 2;
+                height: 34px;
+                spacing: 4px;
+                PowerButton { pal: root.pal; icon: "lock"; clicked => { root.power("lock"); } }
+                PowerButton { pal: root.pal; icon: "moon"; clicked => { root.power("sleep"); } }
+                PowerButton { pal: root.pal; icon: "restart"; armed: root.armed == "restart"; clicked => { root.power("restart"); } }
+                PowerButton { pal: root.pal; icon: "power"; armed: root.armed == "shutdown"; clicked => { root.power("shutdown"); } }
+            }
+        }
+    }
+}

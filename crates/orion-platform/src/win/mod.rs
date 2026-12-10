@@ -3,14 +3,17 @@
 pub mod apps;
 pub mod audio;
 pub mod game;
+pub mod launcher;
 pub mod media;
 pub mod monitors;
 pub mod notify;
 pub mod overlay;
 pub mod power;
+pub mod qs;
 pub mod shell;
 pub mod sysinfo;
 pub mod taskbar;
+pub mod thumbs;
 pub mod user;
 pub mod wallpaper;
 pub mod weather;

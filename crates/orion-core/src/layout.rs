@@ -19,10 +19,13 @@ pub const OVERLAY_H: f32 = 720.0;
 pub fn overlay_height(monitor_h_logical: f32) -> f32 {
     OVERLAY_H.min(monitor_h_logical - 80.0).max(300.0)
 }
-/// Longest island animation; the region shrinks only after this.
-pub const ANIM: Duration = Duration::from_millis(520);
-/// Extra room while animating, for spring overshoot.
+/// Longest island animation (bouncy springs ring for a while); the region
+/// shrinks only after this.
+pub const ANIM: Duration = Duration::from_millis(800);
+/// Extra room while animating, for spring overshoot: a fixed margin plus a
+/// share of the shape's size, since big panels overshoot further.
 const ANIM_PAD: f32 = 14.0;
+const ANIM_PAD_FRAC: f32 = 0.12;
 /// Always-on padding so anti-aliased edges are not cut off by the region.
 const AA_PAD: f32 = 2.0;
 
@@ -49,6 +52,17 @@ fn padded(rects: &[HitRect], pad: f32) -> Vec<HitRect> {
     rects.iter().filter(|r| !r.is_empty()).map(|r| r.inflate(pad)).collect()
 }
 
+fn padded_anim(rects: &[HitRect]) -> Vec<HitRect> {
+    rects
+        .iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| {
+            let (dx, dy) = (ANIM_PAD + r.w * ANIM_PAD_FRAC, ANIM_PAD + r.h * ANIM_PAD_FRAC);
+            HitRect { x: r.x - dx, y: r.y - dy, w: r.w + 2.0 * dx, h: r.h + 2.0 * dy, r: r.r + ANIM_PAD }
+        })
+        .collect()
+}
+
 /// Decides which region to apply as island targets change.
 #[derive(Debug, Default)]
 pub struct RegionPlanner {
@@ -64,8 +78,8 @@ impl RegionPlanner {
         }
         // Union of where things are and where they are going, so nothing is
         // clipped mid-animation.
-        let mut region = padded(&self.target, ANIM_PAD);
-        region.extend(padded(targets, ANIM_PAD));
+        let mut region = padded_anim(&self.target);
+        region.extend(padded_anim(targets));
         self.target = targets.to_vec();
         self.settle_at = Some(now + ANIM);
         Some(region)

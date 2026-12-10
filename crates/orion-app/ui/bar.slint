@@ -1,243 +1,17 @@
 // Orion bar. A centred cluster of islands, matching the reference layout:
 //
-//   [memory] [date · time · weather · battery] [   pill   ] [Start + apps]
+//   [memory] [date · time · weather · Wi-Fi · battery] [   pill   ] [Start + apps]
 //
 // The pill stays centred; its neighbours hang off its sides, so when the pill
-// morphs (hover peek, open panel) they slide with it. Slint owns the geometry
-// and exports each shape's *target* rectangle (`hit-rects`) so Rust can cut
-// the window region (click-through everywhere else).
+// morphs (hover peek, panel, Start) they slide with it. The date island
+// opens quick settings to the left; app icons open a window peek below.
+// Slint owns the geometry and exports each shape's *target* rectangle
+// (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
-export struct HitRect {
-    x: length,
-    y: length,
-    w: length,
-    h: length,
-    r: length,
-}
-
-export struct AppItem {
-    icon: image,
-    has-icon: bool,
-    title: string,
-    running: bool,
-    active: bool,
-}
-
-export struct MenuItem {
-    id: string,
-    label: string,
-    icon: string,
-    header: bool,
-    danger: bool,
-    checked: bool,
-}
-
-export struct NotifItem {
-    app: string,
-    title: string,
-    body: string,
-    ago: string,
-    logo: image,
-    has-logo: bool,
-}
-
-// ---------------------------------------------------------------- icons
-// Stroke icons on a 16x16 grid, looked up by name so Rust can pick them.
-export global Icons {
-    pure public function path(name: string) -> string {
-        if (name == "settings") {
-            return "M 2 4.5 L 6 4.5 M 10 4.5 L 14 4.5 M 6 4.5 A 2 2 0 1 0 10 4.5 A 2 2 0 1 0 6 4.5 M 2 11.5 L 4 11.5 M 8 11.5 L 14 11.5 M 4 11.5 A 2 2 0 1 0 8 11.5 A 2 2 0 1 0 4 11.5";
-        }
-        if (name == "moon") { return "M 13.5 9.6 A 5.8 5.8 0 1 1 6.4 2.5 A 4.6 4.6 0 0 0 13.5 9.6 Z"; }
-        if (name == "pointer") { return "M 3.5 2 L 3.5 13 L 6.4 10.2 L 8.7 14.4 L 10.5 13.5 L 8.2 9.3 L 12.2 9.3 Z"; }
-        if (name == "taskbar") { return "M 2 3 L 14 3 L 14 13 L 2 13 Z M 2 10 L 14 10 M 7 11.5 L 9 11.5"; }
-        if (name == "power") { return "M 8 1.8 L 8 7.6 M 4.7 4.1 A 5.2 5.2 0 1 0 11.3 4.1"; }
-        if (name == "chip") { return "M 2.5 4.5 L 13.5 4.5 L 13.5 11.5 L 2.5 11.5 Z M 5.2 7 L 5.2 9 M 8 7 L 8 9 M 10.8 7 L 10.8 9"; }
-        if (name == "activity") { return "M 1.5 8.5 L 4.5 8.5 L 6.5 3.5 L 9.5 12.5 L 11.5 8.5 L 14.5 8.5"; }
-        if (name == "eye-off") { return "M 2 8 C 4 4.6 12 4.6 14 8 C 12 11.4 4 11.4 2 8 Z M 3 13 L 13 3"; }
-        if (name == "clock") { return "M 2 8 A 6 6 0 1 0 14 8 A 6 6 0 1 0 2 8 M 8 4.6 L 8 8 L 10.4 9.4"; }
-        if (name == "cloud") { return "M 4.6 12.5 A 3 3 0 0 1 4.3 6.6 A 4 4 0 0 1 11.8 6.3 A 3.1 3.1 0 0 1 11.6 12.5 Z"; }
-        if (name == "folder") { return "M 1.8 3.8 L 6 3.8 L 7.5 5.4 L 14.2 5.4 L 14.2 12.6 L 1.8 12.6 Z"; }
-        if (name == "window-plus") { return "M 2 3 L 14 3 L 14 13 L 2 13 Z M 8 6 L 8 10.6 M 5.7 8.3 L 10.3 8.3"; }
-        if (name == "pin") { return "M 5.5 2 L 10.5 2 M 6.8 2 L 6.8 6 L 4.4 9 L 11.6 9 L 9.2 6 L 9.2 2 M 8 9 L 8 14"; }
-        if (name == "close") { return "M 4 4 L 12 12 M 12 4 L 4 12"; }
-        if (name == "calendar") { return "M 2.5 3.5 L 13.5 3.5 L 13.5 13.5 L 2.5 13.5 Z M 2.5 6.6 L 13.5 6.6 M 5.5 2 L 5.5 4.6 M 10.5 2 L 10.5 4.6"; }
-        if (name == "bell") { return "M 4 11 L 4 7 A 4 4 0 0 1 12 7 L 12 11 L 13 12 L 3 12 Z M 6.6 14 L 9.4 14"; }
-        if (name == "timer") { return "M 3 9 A 5 5 0 1 0 13 9 A 5 5 0 1 0 3 9 M 8 9 L 8 6.4 M 6.4 1.8 L 9.6 1.8"; }
-        if (name == "image") { return "M 2.5 3.5 L 13.5 3.5 L 13.5 12.5 L 2.5 12.5 Z M 2.5 10.6 L 6 7.6 L 9 10.1 L 11 8.6 L 13.5 10.6"; }
-        if (name == "back") { return "M 10 3 L 5 8 L 10 13"; }
-        if (name == "check") { return "M 3 8.5 L 6.5 12 L 13 4.5"; }
-        if (name == "volume") { return "M 2.5 6 L 5 6 L 8.5 3 L 8.5 13 L 5 10 L 2.5 10 Z M 11 5.5 A 3.5 3.5 0 0 1 11 10.5"; }
-        if (name == "run") { return "M 2 3 L 14 3 L 14 13 L 2 13 Z M 4.5 6.5 L 6.8 8.5 L 4.5 10.5 M 8 10.5 L 11 10.5"; }
-        return "";
-    }
-}
-
-component Icon inherits Path {
-    in property <string> name;
-    in property <color> tint: white;
-    in property <length> stroke-w: 1.4px;
-    viewbox-width: 16;
-    viewbox-height: 16;
-    width: 16px;
-    height: 16px;
-    commands: Icons.path(self.name);
-    stroke: self.tint;
-    stroke-width: self.stroke-w;
-    fill: transparent;
-}
-
-component Glyph inherits Path {
-    in property <color> tint: white;
-    viewbox-width: 16;
-    viewbox-height: 16;
-    width: 16px;
-    height: 16px;
-    fill: tint;
-}
-
-// Weather glyph: 0 clear, 1 partly cloudy, 2 cloudy, 3 fog, 4 rain, 5 snow, 6 storm.
-component WeatherIcon inherits Rectangle {
-    in property <int> sky;
-    in property <bool> day: true;
-    in property <color> tint: white;
-    in property <color> sun: #ffd36b;
-    width: 16px;
-    height: 16px;
-    // sun or moon
-    if root.sky <= 1: Path {
-        viewbox-width: 16;
-        viewbox-height: 16;
-        width: 16px;
-        height: 16px;
-        fill: root.day ? root.sun : root.tint;
-        commands: root.day
-            ? (root.sky == 0 ? "M 4.5 8 A 3.5 3.5 0 1 0 11.5 8 A 3.5 3.5 0 1 0 4.5 8 Z" : "M 7 6 A 3 3 0 1 0 13 6 A 3 3 0 1 0 7 6 Z")
-            : (root.sky == 0 ? "M 12.6 9.6 A 5 5 0 1 1 6.4 3.4 A 4 4 0 0 0 12.6 9.6 Z" : "M 14 7.8 A 4 4 0 1 1 9.2 3 A 3.2 3.2 0 0 0 14 7.8 Z");
-    }
-    // cloud
-    if root.sky >= 1: Path {
-        viewbox-width: 16;
-        viewbox-height: 16;
-        width: 16px;
-        height: 16px;
-        fill: root.tint;
-        commands: root.sky == 1
-            ? "M 3.6 13.5 A 2.6 2.6 0 0 1 3.4 8.4 A 3.4 3.4 0 0 1 9.8 8.1 A 2.7 2.7 0 0 1 9.7 13.5 Z"
-            : "M 4.6 11.5 A 3 3 0 0 1 4.3 5.6 A 4 4 0 0 1 11.8 5.3 A 3.1 3.1 0 0 1 11.6 11.5 Z";
-    }
-    // precipitation / fog marks under the cloud
-    if root.sky >= 3: Path {
-        viewbox-width: 16;
-        viewbox-height: 16;
-        width: 16px;
-        height: 16px;
-        stroke: root.sky == 6 ? root.sun : root.tint;
-        stroke-width: 1.3px;
-        fill: transparent;
-        commands: root.sky == 3 ? "M 3 13.5 L 13 13.5 M 5 15.2 L 11 15.2"
-            : root.sky == 4 ? "M 5.5 13 L 4.8 15 M 8.5 13 L 7.8 15 M 11.5 13 L 10.8 15"
-            : root.sky == 5 ? "M 5.2 13.6 L 5.2 13.7 M 8 14.6 L 8 14.7 M 10.8 13.6 L 10.8 13.7"
-            : "M 8.6 12 L 7 14.2 L 9 14.2 L 7.6 16";
-    }
-}
-
-component WinLogo inherits Rectangle {
-    in property <length> s: 16px;
-    property <length> q: (s - 1.5px) / 2;
-    property <brush> b: @linear-gradient(135deg, #6fd8ff 0%, #1b8cf2 100%);
-    width: s;
-    height: s;
-    Rectangle { x: 0; y: 0; width: q; height: q; background: b; border-radius: 1px; }
-    Rectangle { x: q + 1.5px; y: 0; width: q; height: q; background: b; border-radius: 1px; }
-    Rectangle { x: 0; y: q + 1.5px; width: q; height: q; background: b; border-radius: 1px; }
-    Rectangle { x: q + 1.5px; y: q + 1.5px; width: q; height: q; background: b; border-radius: 1px; }
-}
-
-component Island inherits Rectangle {
-    in property <color> c-top;
-    in property <color> c-bottom;
-    background: @linear-gradient(180deg, c-top 0%, c-bottom 100%);
-    border-radius: self.height / 2;
-}
-
-// Small round button with a glyph, used for media controls.
-component IconButton inherits Rectangle {
-    in property <string> commands;
-    in property <color> tint: white;
-    in property <length> size: 32px;
-    in property <length> glyph: 18px;
-    callback clicked();
-    width: self.size;
-    height: self.size;
-    border-radius: self.size / 2;
-    background: ta.has-hover ? #ffffff1c : transparent;
-    animate background { duration: 120ms; }
-    Path {
-        viewbox-width: 16;
-        viewbox-height: 16;
-        width: root.glyph;
-        height: root.glyph;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        fill: root.tint;
-        commands: root.commands;
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Card inside the open panel.
-component Card inherits Rectangle {
-    in property <bool> hoverable: false;
-    callback clicked();
-    border-radius: 14px;
-    background: self.hoverable && ta.has-hover ? #ffffff17 : #ffffff0d;
-    animate background { duration: 120ms; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-    @children
-}
-
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <color> fg: white;
-    callback clicked();
-    height: 32px;
-    border-radius: 16px;
-    background: ta.has-hover ? #ffffff26 : #ffffff12;
-    animate background { duration: 120ms; }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        Text {
-            text: root.text;
-            color: root.fg;
-            font-size: 12.5px;
-            font-weight: 650;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Five-bar level meter next to the title. Still when nothing is audible.
-component Wave inherits Rectangle {
-    in property <bool> live;
-    in property <float> level;
-    in property <color> tint;
-    width: 18px;
-    for k in 5: Rectangle {
-        property <float> still: k == 2 ? 1.0 : (k == 1 || k == 3) ? 0.62 : 0.3;
-        property <float> amp: 0.45 + min(1, root.level * 2.2) * 0.55;
-        property <float> phase: root.live ? (sin(animation-tick() / 520ms * 360deg + k * 77deg) + 1) / 2 * amp : still * 0.75;
-        x: k * 3.6px;
-        width: 2px;
-        height: 2px + self.phase * (k == 0 || k == 4 ? 6px : 11px);
-        y: (parent.height - self.height) / 2;
-        border-radius: 1px;
-        background: root.tint;
-    }
-}
+import { HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
+import { QuickSettings } from "qs.slint";
+import { StartPanel, StartApp, RecentItem } from "start.slint";
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -254,8 +28,20 @@ export component BarWindow inherits Window {
     in-out property <color> text-c: #f6eef4;
     in-out property <color> muted-c: #b9a7b4;
     in-out property <color> glow: #5f2d31;
+    in-out property <color> panel-mid: #120c11;
+    in-out property <color> panel-bottom: #070507;
+    in-out property <color> card-c: #241a22;
+    in-out property <color> tile-on: #e59bd8;
+    in-out property <color> tile-light: #f6dcef;
+    in-out property <color> on-tile: #2b0f26;
     // wallpaper changes fade the colours instead of snapping
-    animate island-top, island-bottom, accent, accent-soft, text-c, muted-c, glow { duration: 700ms; easing: ease-in-out; }
+    animate island-top, island-bottom, accent, accent-soft, text-c, muted-c, glow, panel-mid, panel-bottom, card-c, tile-on, tile-light, on-tile { duration: 700ms; easing: ease-in-out; }
+    property <Palette> pal: {
+        text: root.text-c, muted: root.muted-c, accent: root.accent, accent-soft: root.accent-soft,
+        card: root.card-c, tile-on: root.tile-on, tile-light: root.tile-light, on-tile: root.on-tile,
+        top: root.island-top, mid: root.panel-mid, bottom: root.panel-bottom,
+    };
+    property <brush> panel-bg: @linear-gradient(180deg, root.island-top 0%, root.panel-mid 62%, root.panel-bottom 100%);
     out property <color> orange: #ffad4a;
     out property <color> danger: #ff7a7a;
 
@@ -307,6 +93,33 @@ export component BarWindow inherits Window {
     in property <string> focus-until: "14:30";
     in property <float> focus-frac;
     in property <[int]> focus-presets: [25, 50, 90];
+    // you
+    in property <string> user-name: "Chamy";
+    in property <string> user-initial: "C";
+    in property <image> user-picture;
+    in property <bool> has-user-picture;
+    // quick settings
+    in property <bool> dnd;
+    in property <bool> wifi-present: true;
+    in property <bool> wifi-on: true;
+    in property <string> wifi-sub: "Livebox-FA94";
+    in property <int> wifi-bars: 4; // -1: not on Wi-Fi
+    in property <bool> bt-present: true;
+    in property <bool> bt-on: true;
+    in property <float> volume: 1.0;
+    in property <bool> muted;
+    in property <bool> mic-present: true;
+    in property <bool> mic-muted;
+    // Start
+    in property <bool> orion-start: true;
+    in property <[StartApp]> start-pinned;
+    in property <[StartApp]> start-results;
+    in property <[StartApp]> start-all;
+    in property <[RecentItem]> start-recent;
+    in property <string> start-armed;
+    in-out property <string> start-query;
+    // windows of the app under the pointer
+    in property <[WinItem]> wins;
     // context menu
     in property <[MenuItem]> menu-items;
     in-out property <bool> menu-open;
@@ -316,11 +129,19 @@ export component BarWindow inherits Window {
     // ---- state ----
     in-out property <bool> pill-open: false;
     in-out property <int> panel-view: 0; // 0 tiles, 1 timer, 2 focus
+    in-out property <bool> qs-open: false;
+    in-out property <bool> start-open: false;
+    in-out property <bool> wins-open: false;
+    in-out property <int> peek-app: -1;
+    out property <bool> wins-ready: false;
     property <int> apps-hover-i: -1;
     property <bool> hover-peek: false;
     property <bool> menu-entered: false;
     property <bool> panel-hover: pill-ta.has-hover || (root.menu-open && menu-ta.has-hover);
-    out property <bool> peek: !root.pill-open && !root.menu-open && (root.hover-peek || root.notif-peek);
+    property <bool> qs-hover: status-ta.has-hover || (root.menu-open && menu-ta.has-hover);
+    out property <bool> peek: !root.pill-open && !root.start-open && !root.menu-open && (root.hover-peek || root.notif-peek);
+    // which icon the bulge sits under: the hovered one, or the one whose windows are shown
+    property <int> bulge-i: root.apps-hover-i >= 0 ? root.apps-hover-i : root.wins-open ? root.peek-app + 1 : -1;
 
     callback app-clicked(int);
     callback start-clicked();
@@ -335,6 +156,33 @@ export component BarWindow inherits Window {
     callback end-focus();
     callback open-notif-settings();
     callback weather-clicked();
+    callback qs-action(string);
+    callback qs-set-volume(float);
+    callback start-opened();
+    callback start-closed();
+    callback start-search(string);
+    callback start-launch(string, int);
+    callback start-power(string);
+    callback wins-request(int);
+    callback win-activate(int);
+    callback win-close(int);
+
+    public function focus-search() {
+        start-panel.focus-search();
+    }
+    public function close-start() {
+        root.start-open = false;
+    }
+    changed start-open => {
+        if (self.start-open) {
+            start-panel.reset();
+            root.pill-open = false;
+            root.qs-open = false;
+            root.start-opened();
+        } else {
+            root.start-closed();
+        }
+    }
 
     // ---- geometry ----
     property <length> top: 8px;
@@ -345,34 +193,57 @@ export component BarWindow inherits Window {
     property <length> apps-pad: 8px;
     property <length> bulge: 10px;   // how far the apps island bulges under a hovered icon
     property <length> panel-w: 380px;
+    property <length> start-w: 560px;
+    property <length> start-h: max(440px, start-panel.content-h);
+    property <length> qs-w: 320px;
     property <length> menu-w: 252px;
+    // window peek cards
+    property <length> card-w: 196px;
+    property <length> card-title: 30px;
+    property <length> thumb-h: 116px;
+    property <length> card-gap: 10px;
+    property <length> wins-pad: 10px;
 
-    property <bool> status-visible: !root.pill-open || root.battery-text != "" || root.has-weather;
+    property <bool> status-visible: root.qs-open || !root.pill-open || root.battery-text != "" || root.has-weather || root.wifi-bars >= 0;
 
     // Targets: where things are going (no animation). Hit rects use these.
     property <length> peek-w: clamp(300px, peek-row.preferred-width, 380px);
-    property <length> pill-w-t: root.pill-open ? root.panel-w : root.peek ? root.peek-w : clamp(220px, pill-idle.preferred-width, 340px);
-    property <length> pill-h-t: root.pill-open ? panel-col.preferred-height : root.peek ? 58px : root.ph;
-    property <length> pill-r-t: root.pill-open ? 26px : root.peek ? 22px : root.ph / 2;
+    property <length> pill-w-t: root.start-open ? root.start-w : root.pill-open ? root.panel-w : root.peek ? root.peek-w : clamp(220px, pill-idle.preferred-width, 340px);
+    property <length> pill-h-t: root.start-open ? root.start-h : root.pill-open ? panel-col.preferred-height : root.peek ? 58px : root.ph;
+    property <length> pill-r-t: root.start-open || root.pill-open ? 26px : root.peek ? 22px : root.ph / 2;
     property <length> pill-x-t: (root.width - root.pill-w-t) / 2;
-    property <length> status-w-t: root.status-visible ? status-row.preferred-width : 0px;
+    property <length> status-w-t: root.qs-open ? root.qs-w : root.status-visible ? status-row.preferred-width : 0px;
+    property <length> status-h-t: root.qs-open ? qs.content-h : root.ih;
+    property <length> status-r-t: root.qs-open ? 24px : root.ih / 2;
     property <length> status-x-t: root.pill-x-t - (root.status-visible ? root.gap : 0px) - root.status-w-t;
-    property <length> mem-w-t: root.mem-visible ? mem-row.preferred-width : 0px;
-    property <length> mem-x-t: root.status-x-t - (root.mem-visible ? root.gap : 0px) - root.mem-w-t;
+    property <bool> mem-shown: root.mem-visible && !root.qs-open;
+    property <length> mem-w-t: root.mem-shown ? mem-row.preferred-width : 0px;
+    property <length> mem-x-t: root.status-x-t - (root.mem-shown ? root.gap : 0px) - root.mem-w-t;
     property <length> apps-w-t: root.apps-pad * 2 + (root.apps.length + 1) * root.cell;
     property <length> apps-x-t: root.pill-x-t + root.pill-w-t + root.gap;
     property <length> bump-cx-t: root.apps-x-t + root.apps-pad + root.apps-hover-i * root.cell + root.cell / 2;
     property <string> tip-text: root.apps-hover-i == 0 ? "Start" : root.apps-hover-i > 0 ? root.apps[root.apps-hover-i - 1].title : "";
     property <length> tip-w: min(260px, tip-label.preferred-width + 20px);
+    property <bool> tip-shown: root.apps-hover-i >= 0 && !root.menu-open && !root.wins-open && !root.start-open;
+    // window peek panel (targets)
+    property <int> wins-n: root.wins.length;
+    out property <int> wins-cols: min(4, max(1, root.wins-n));
+    property <int> wins-rows: max(1, ceil(root.wins-n / 4));
+    property <length> wins-w-t: root.wins-pad * 2 + root.wins-cols * root.card-w + (root.wins-cols - 1) * root.card-gap;
+    property <length> wins-h-t: root.wins-pad * 2 + root.wins-rows * (root.card-title + root.thumb-h) + (root.wins-rows - 1) * root.card-gap;
+    property <length> wins-cx-t: root.apps-x-t + root.apps-pad + (root.peek-app + 1) * root.cell + root.cell / 2;
+    out property <length> wins-x-t: clamp(root.wins-cx-t - root.wins-w-t / 2, 8px, root.width - root.wins-w-t - 8px);
+    out property <length> wins-y-t: root.top + root.ih + root.bulge + 3px;
     property <length> menu-h: menu-col.preferred-height;
 
     out property <[HitRect]> hit-rects: [
         { x: root.mem-x-t, y: root.top, w: root.mem-w-t, h: root.ih, r: root.ih / 2 },
-        { x: root.status-x-t, y: root.top, w: root.status-w-t, h: root.ih, r: root.ih / 2 },
+        { x: root.status-x-t, y: root.top, w: root.status-w-t, h: root.status-h-t, r: root.status-r-t },
         { x: root.pill-x-t, y: root.top, w: root.pill-w-t, h: root.pill-h-t, r: root.pill-r-t },
-        { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih + (root.apps-hover-i >= 0 ? root.bulge + 2px : 0px), r: root.ih / 2 },
-        { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.apps-hover-i >= 0 ? root.tip-w : 0px, h: 24px, r: 12px },
+        { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih + (root.bulge-i >= 0 ? root.bulge + 2px : 0px), r: root.ih / 2 },
+        { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.tip-shown ? root.tip-w : 0px, h: 24px, r: 12px },
         { x: root.menu-x, y: root.menu-y, w: root.menu-open ? root.menu-w : 0px, h: root.menu-h, r: 14px },
+        { x: root.wins-x-t, y: root.wins-y-t - 8px, w: root.wins-open && root.wins-n > 0 ? root.wins-w-t : 0px, h: root.wins-h-t + 8px, r: 20px },
     ];
 
     // The apps island outline: a rounded bar whose bottom edge bulges under
@@ -422,6 +293,44 @@ export component BarWindow inherits Window {
             root.panel-view = 0;
         }
     }
+    // Quick settings close like the panel.
+    Timer {
+        interval: 700ms;
+        running: root.qs-open && !root.qs-hover;
+        triggered => { root.qs-open = false; }
+    }
+    // Window peek: opens after a short rest on an app that has windows
+    // (at once when moving between apps), closes once the pointer has left
+    // both the icon and the peek.
+    Timer {
+        interval: root.wins-open ? 40ms : 350ms;
+        running: !root.start-open && !root.menu-open && root.apps-hover-i > 0 && root.apps[root.apps-hover-i - 1].windows > 0
+            && !(root.wins-open && root.peek-app == root.apps-hover-i - 1);
+        triggered => { root.show-wins(root.apps-hover-i - 1); }
+    }
+    Timer {
+        interval: 300ms;
+        running: root.wins-open && !wins-ta.has-hover && root.apps-hover-i != root.peek-app + 1;
+        triggered => { root.hide-wins(); }
+    }
+    // Live previews only once the peek has settled (they cannot animate).
+    Timer {
+        interval: 280ms;
+        running: root.wins-open && !root.wins-ready;
+        triggered => { root.wins-ready = true; }
+    }
+
+    public function show-wins(i: int) {
+        root.wins-ready = root.wins-open && root.peek-app == i;
+        root.peek-app = i;
+        root.wins-open = true;
+        root.wins-request(i);
+    }
+    public function hide-wins() {
+        root.wins-open = false;
+        root.wins-ready = false;
+    }
+
     // Close the menu once the pointer has left it, or if it is never used.
     Timer {
         interval: 450ms;
@@ -446,10 +355,10 @@ export component BarWindow inherits Window {
         y: root.top;
         height: root.ih;
         width: root.mem-w-t;
-        x: status.x - (root.mem-visible ? root.gap : 0px) - self.width;
+        x: status.x - (root.mem-shown ? root.gap : 0px) - self.width;
         opacity: min(1, self.width / 28px);
         clip: true;
-        animate width { duration: 320ms; easing: spring(0.1); }
+        animate width { duration: 340ms; easing: spring(0.3); }
         mem-row := HorizontalLayout {
             padding-left: 10px;
             padding-right: 11px;
@@ -509,99 +418,178 @@ export component BarWindow inherits Window {
         }
     }
 
-    // ================= status island =================
+    // ================= status island (opens to the left into quick settings) =================
     status := Island {
-        c-top: root.island-top;
+        c-top: root.qs-open ? root.island-top : root.island-top;
         c-bottom: root.island-bottom;
         y: root.top;
-        height: root.ih;
+        height: root.status-h-t;
         width: root.status-w-t;
+        radius: root.status-r-t;
+        // right edge stays against the pill, so it grows to the left
         x: pill.x - (root.status-visible ? root.gap : 0px) - self.width;
         // Collapse as a shrinking island, not a fading ghost.
         opacity: min(1, self.width / 28px);
         clip: true;
-        animate width { duration: 320ms; easing: spring(0.1); }
-        status-row := HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 7px;
-            alignment: start;
-            if !root.pill-open: Text {
-                text: root.date-short;
-                color: root.muted-c;
-                font-size: 12px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-            if !root.pill-open: Text {
-                text: root.time-text;
-                color: root.text-c;
-                font-size: 12px;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            if root.has-weather: HorizontalLayout {
-                spacing: 4px;
-                Rectangle {
-                    width: 15px;
-                    WeatherIcon {
-                        y: (parent.height - self.height) / 2 - 1px;
-                        width: 15px;
-                        height: 15px;
-                        sky: root.weather-sky;
-                        day: root.weather-day;
-                        tint: root.text-c;
-                    }
+        animate width { duration: 340ms; easing: spring(0.3); }
+        animate height { duration: 360ms; easing: spring(0.28); }
+        animate radius { duration: 220ms; easing: ease-out-quart; }
+        Rectangle {
+            opacity: root.qs-open ? 1 : 0;
+            animate opacity { duration: 180ms; }
+            background: root.panel-bg;
+        }
+        status-ta := TouchArea {
+            clicked => {
+                if (!root.qs-open) {
+                    root.qs-open = true;
+                    root.pill-open = false;
+                    root.start-open = false;
+                    root.hide-wins();
                 }
-                Text {
-                    text: root.weather-temp;
+            }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    root.menu-request("status", -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: status-row.preferred-width;
+                height: root.ih;
+                opacity: 0;
+                states [
+                    shown when !root.qs-open: {
+                        opacity: 1;
+                        in { animate opacity { delay: 110ms; duration: 130ms; } }
+                        out { animate opacity { duration: 60ms; } }
+                    }
+                ]
+            status-row := HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 7px;
+                alignment: start;
+                if !root.pill-open: Text {
+                    text: root.date-short;
+                    color: root.muted-c;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if !root.pill-open: Text {
+                    text: root.time-text;
                     color: root.text-c;
                     font-size: 12px;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
-            }
-            if root.battery-text != "": HorizontalLayout {
-                spacing: 4px;
-                Rectangle {
-                    width: 20px;
+                if root.has-weather: HorizontalLayout {
+                    spacing: 4px;
                     Rectangle {
-                        y: (parent.height - 10px) / 2;
-                        width: 17px;
-                        height: 10px;
-                        border-radius: 3px;
-                        border-width: 1.2px;
-                        border-color: root.muted-c;
-                        Rectangle {
-                            x: 2px;
-                            y: 2px;
-                            width: (parent.width - 4px) * clamp(root.battery-frac, 0, 1);
-                            height: parent.height - 4px;
-                            border-radius: 1.5px;
-                            background: root.battery-charging ? #7be08a : root.text-c;
+                        width: 15px;
+                        WeatherIcon {
+                            y: (parent.height - self.height) / 2 - 1px;
+                            width: 15px;
+                            height: 15px;
+                            sky: root.weather-sky;
+                            day: root.weather-day;
+                            tint: root.text-c;
                         }
                     }
-                    Rectangle {
-                        x: 17.5px;
-                        y: (parent.height - 4px) / 2;
-                        width: 1.5px;
-                        height: 4px;
-                        background: root.muted-c;
+                    Text {
+                        text: root.weather-temp;
+                        color: root.text-c;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
                     }
                 }
-                Text {
-                    text: root.battery-text;
-                    color: root.text-c;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
+                if root.battery-text != "": HorizontalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        width: 20px;
+                        Rectangle {
+                            y: (parent.height - 10px) / 2;
+                            width: 17px;
+                            height: 10px;
+                            border-radius: 3px;
+                            border-width: 1.2px;
+                            border-color: root.muted-c;
+                            Rectangle {
+                                x: 2px;
+                                y: 2px;
+                                width: (parent.width - 4px) * clamp(root.battery-frac, 0, 1);
+                                height: parent.height - 4px;
+                                border-radius: 1.5px;
+                                background: root.battery-charging ? #7be08a : root.text-c;
+                            }
+                        }
+                        Rectangle {
+                            x: 17.5px;
+                            y: (parent.height - 4px) / 2;
+                            width: 1.5px;
+                            height: 4px;
+                            background: root.muted-c;
+                        }
+                    }
+                    Text {
+                        text: root.battery-text;
+                        color: root.text-c;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.wifi-bars >= 0: Rectangle {
+                    width: 16px;
+                    WifiIcon {
+                        y: (parent.height - self.height) / 2;
+                        level: max(1, root.wifi-bars);
+                        tint: root.text-c;
+                    }
                 }
             }
-        }
-        TouchArea {
-            pointer-event(e) => {
-                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                    root.menu-request("status", -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            qs := QuickSettings {
+                x: parent.width - root.qs-w;
+                y: 0;
+                width: root.qs-w;
+                visible: self.opacity > 0.01;
+                opacity: 0;
+                states [
+                    shown when root.qs-open: {
+                        opacity: 1;
+                        in { animate opacity { delay: 90ms; duration: 160ms; } }
+                        out { animate opacity { duration: 70ms; } }
+                    }
+                ]
+                pal: root.pal;
+                name: root.user-name;
+                initial: root.user-initial;
+                date: root.date-long;
+                picture: root.user-picture;
+                has-picture: root.has-user-picture;
+                dnd: root.dnd;
+                wifi-present: root.wifi-present;
+                wifi-on: root.wifi-on;
+                wifi-sub: root.wifi-sub;
+                wifi-level: root.wifi-bars;
+                bt-present: root.bt-present;
+                bt-on: root.bt-on;
+                volume: root.volume;
+                muted: root.muted;
+                mic-present: root.mic-present;
+                mic-muted: root.mic-muted;
+                action(a) => {
+                    root.qs-action(a);
+                }
+                set-volume(v) => {
+                    root.qs-set-volume(v);
+                }
+                header-clicked => {
+                    root.qs-action("account");
                 }
             }
         }
@@ -613,11 +601,12 @@ export component BarWindow inherits Window {
         height: root.ih + root.bulge;
         width: root.apps-w-t;
         x: pill.x + pill.width + root.gap;
-        animate width { duration: 320ms; easing: spring(0.1); }
-        property <float> bump-c: (root.apps-pad + max(0, root.apps-hover-i) * root.cell + root.cell / 2) / 1px;
-        property <float> bump-b: root.apps-hover-i >= 0 ? root.bulge / 1px : 0;
-        animate bump-c { duration: 240ms; easing: spring(0.08); }
-        animate bump-b { duration: 260ms; easing: spring(0.15); }
+        animate width { duration: 340ms; easing: spring(0.3); }
+        property <float> bump-c: (root.apps-pad + max(0, root.bulge-i) * root.cell + root.cell / 2) / 1px;
+        property <float> bump-b: root.bulge-i >= 0 ? root.bulge / 1px : 0;
+        // trails the pointer a little, then settles with a small overshoot
+        animate bump-c { duration: 230ms; easing: spring(0.3); }
+        animate bump-b { duration: 260ms; easing: spring(0.35); }
         Path {
             width: parent.width;
             height: parent.height;
@@ -630,7 +619,7 @@ export component BarWindow inherits Window {
 
     // App cells sit outside the island path so magnified icons can drop into the bulge.
     start-cell := Rectangle {
-        property <length> s: root.apps-hover-i == 0 ? 21px : root.apps-hover-i == 1 ? 18px : 16px;
+        property <length> s: root.bulge-i == 0 || root.start-open ? 21px : root.bulge-i == 1 ? 18px : 16px;
         x: apps.x + root.apps-pad;
         y: root.top;
         width: root.cell;
@@ -638,11 +627,18 @@ export component BarWindow inherits Window {
         WinLogo {
             s: parent.s;
             x: (parent.width - self.width) / 2;
-            y: (root.apps-hover-i == 0 ? 19px : root.ih / 2) - self.height / 2;
-            animate s, y { duration: 260ms; easing: spring(0.15); }
+            y: (root.bulge-i == 0 ? 19px : root.ih / 2) - self.height / 2;
+            animate s, y { duration: 260ms; easing: spring(0.35); }
         }
         TouchArea {
-            clicked => { root.start-clicked(); }
+            clicked => {
+                root.hide-wins();
+                if (root.orion-start) {
+                    root.start-open = !root.start-open;
+                } else {
+                    root.start-clicked();
+                }
+            }
             pointer-event(e) => {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                     root.menu-request("start", -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -659,7 +655,7 @@ export component BarWindow inherits Window {
     }
 
     for app[i] in root.apps: app-cell := Rectangle {
-        property <int> d: root.apps-hover-i < 0 ? 99 : abs(root.apps-hover-i - (i + 1));
+        property <int> d: root.bulge-i < 0 ? 99 : abs(root.bulge-i - (i + 1));
         property <length> s: self.d == 0 ? 27px : self.d == 1 ? 22px : 20px;
         x: apps.x + root.apps-pad + (i + 1) * root.cell;
         y: root.top;
@@ -672,17 +668,40 @@ export component BarWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.d == 0 ? 19px : root.ih / 2) - self.height / 2;
             image-fit: contain;
-            animate width, height, y { duration: 260ms; easing: spring(0.15); }
+            animate width, height, y { duration: 260ms; easing: spring(0.35); }
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.ih - 4px;
+            width: app.active ? 10px : 4px;
+            height: 2.5px;
+            border-radius: 1.25px;
+            background: app.active ? root.accent : root.muted-c;
+            opacity: app.windows > 0 && parent.d != 0 ? 0.9 : 0;
+            animate width { duration: 260ms; easing: spring(0.3); }
+            animate opacity { duration: 140ms; }
         }
         if !app.has-icon: Rectangle {
             width: parent.s - 4px;
             height: parent.s - 4px;
             border-radius: 6px;
             background: root.accent-soft;
-            animate width, height { duration: 260ms; easing: spring(0.15); }
+            animate width, height { duration: 260ms; easing: spring(0.35); }
         }
         TouchArea {
-            clicked => { root.app-clicked(i); }
+            clicked => {
+                if (app.windows >= 2) {
+                    // several windows: the click opens (or closes) the window peek at once
+                    if (root.wins-open && root.peek-app == i) {
+                        root.hide-wins();
+                    } else {
+                        root.show-wins(i);
+                    }
+                } else {
+                    root.hide-wins();
+                    root.app-clicked(i);
+                }
+            }
             pointer-event(e) => {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                     root.menu-request("app", i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -706,7 +725,7 @@ export component BarWindow inherits Window {
         height: 22px;
         border-radius: 11px;
         background: root.island-bottom;
-        opacity: root.apps-hover-i >= 0 && !root.menu-open ? 1 : 0;
+        opacity: root.tip-shown ? 1 : 0;
         animate opacity { duration: 140ms; }
         tip-label := Text {
             text: root.tip-text;
@@ -719,6 +738,122 @@ export component BarWindow inherits Window {
         }
     }
 
+    // ================= window peek: the windows of the app under the pointer =================
+    wins-panel := Rectangle {
+        property <bool> shown: root.wins-open && root.wins-n > 0;
+        x: root.wins-x-t;
+        y: root.wins-y-t;
+        width: root.wins-w-t;
+        height: self.shown ? root.wins-h-t : 0px;
+        opacity: self.shown ? 1 : 0;
+        border-radius: 20px;
+        clip: true;
+        background: root.panel-bg;
+        border-width: 1px;
+        border-color: #ffffff10;
+        animate x { duration: 260ms; easing: spring(0.3); }
+        animate width { duration: 280ms; easing: spring(0.3); }
+        animate height { duration: 320ms; easing: spring(0.3); }
+        animate opacity { duration: 120ms; }
+        wins-ta := TouchArea {
+            for w[k] in root.wins: Rectangle {
+                property <int> c-col: mod(k, root.wins-cols);
+                property <int> c-row: floor(k / root.wins-cols);
+                x: root.wins-pad + self.c-col * (root.card-w + root.card-gap);
+                y: root.wins-pad + self.c-row * (root.card-title + root.thumb-h + root.card-gap);
+                width: root.card-w;
+                height: root.card-title + root.thumb-h;
+                border-radius: 14px;
+                background: card-ta.has-hover ? #ffffff0d : transparent;
+                animate background { duration: 120ms; }
+                card-ta := TouchArea {
+                    clicked => {
+                        root.win-activate(k);
+                        root.hide-wins();
+                    }
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.middle && e.kind == PointerEventKind.up) {
+                            root.win-close(k);
+                        }
+                    }
+                }
+                // title row
+                if w.has-icon: Image {
+                    x: 6px;
+                    y: (root.card-title - 16px) / 2;
+                    width: 16px;
+                    height: 16px;
+                    source: w.icon;
+                    image-fit: contain;
+                }
+                Text {
+                    x: 28px;
+                    y: 0;
+                    width: parent.width - 28px - (card-ta.has-hover ? 30px : 8px);
+                    height: root.card-title;
+                    text: w.title;
+                    color: w.minimized ? root.muted-c : root.text-c;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                // close button, on hover
+                Rectangle {
+                    x: parent.width - 26px;
+                    y: (root.card-title - 22px) / 2;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    opacity: card-ta.has-hover ? 1 : 0;
+                    background: close-ta.has-hover ? #e5484d : #ffffff14;
+                    animate opacity { duration: 100ms; }
+                    animate background { duration: 100ms; }
+                    Icon {
+                        x: 3px;
+                        y: 3px;
+                        name: "close";
+                        tint: root.text-c;
+                        stroke-w: 1.8px;
+                    }
+                    close-ta := TouchArea {
+                        clicked => {
+                            root.win-close(k);
+                        }
+                    }
+                }
+                // preview box: the live thumbnail is drawn over it by Windows
+                Rectangle {
+                    x: 4px;
+                    y: root.card-title;
+                    width: parent.width - 8px;
+                    height: root.thumb-h - 4px;
+                    border-radius: 12px;
+                    background: @linear-gradient(180deg, root.card-c 0%, root.panel-bottom 100%);
+                    border-width: 1px;
+                    border-color: #ffffff0c;
+                    if w.has-icon: Image {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 40px;
+                        height: 40px;
+                        source: w.icon;
+                        image-fit: contain;
+                    }
+                    if w.minimized: Text {
+                        y: parent.height - 20px;
+                        width: parent.width;
+                        height: 16px;
+                        horizontal-alignment: center;
+                        text: "Minimized";
+                        color: root.muted-c;
+                        font-size: 10.5px;
+                    }
+                }
+            }
+        }
+    }
+
     // ================= the pill =================
     pill := Rectangle {
         width: root.pill-w-t;
@@ -727,8 +862,8 @@ export component BarWindow inherits Window {
         y: root.top;
         border-radius: root.pill-r-t;
         clip: true;
-        animate width { duration: 330ms; easing: spring(0.12); }
-        animate height { duration: 350ms; easing: spring(0.1); }
+        animate width { duration: 340ms; easing: spring(0.3); }
+        animate height { duration: 360ms; easing: spring(0.28); }
         animate border-radius { duration: 260ms; easing: ease-out-quart; }
 
         // island look when closed
@@ -737,24 +872,26 @@ export component BarWindow inherits Window {
         }
         // panel look when open: tint at the top, near black below, glow from the artwork
         Rectangle {
-            opacity: root.pill-open ? 1 : 0;
-            animate opacity { duration: 200ms; }
-            background: @linear-gradient(180deg, root.island-top 0%, #120c11 62%, #070507 100%);
+            opacity: root.pill-open || root.start-open ? 1 : 0;
+            animate opacity { duration: 180ms; }
+            background: root.panel-bg;
             Rectangle {
                 x: parent.width * 0.3;
                 y: parent.height * 0.3;
                 width: parent.width * 0.95;
                 height: parent.height * 1.0;
                 background: @radial-gradient(circle, root.glow 0%, transparent 70%);
-                opacity: root.has-media ? 0.85 : 0;
+                opacity: root.has-media && root.pill-open ? 0.85 : 0;
             }
         }
 
         pill-ta := TouchArea {
             clicked => {
-                if (!root.pill-open) {
+                if (!root.pill-open && !root.start-open) {
                     root.pill-open = true;
+                    root.qs-open = false;
                     root.hover-peek = false;
+                    root.hide-wins();
                 }
             }
             pointer-event(e) => {
@@ -767,7 +904,7 @@ export component BarWindow inherits Window {
             Rectangle {
                 opacity: 0;
                 states [
-                    shown when !root.pill-open && !root.peek: {
+                    shown when !root.pill-open && !root.peek && !root.start-open: {
                         opacity: 1;
                         in { animate opacity { delay: 120ms; duration: 130ms; } }
                         out { animate opacity { duration: 60ms; } }
@@ -1362,6 +1499,47 @@ export component BarWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        // ---- Start ----
+        start-panel := StartPanel {
+            x: (parent.width - root.start-w) / 2;
+            y: 0;
+            width: root.start-w;
+            height: root.start-h;
+            visible: self.opacity > 0.01;
+            opacity: 0;
+            states [
+                shown when root.start-open: {
+                    opacity: 1;
+                    in { animate opacity { delay: 110ms; duration: 170ms; } }
+                    out { animate opacity { duration: 70ms; } }
+                }
+            ]
+            pal: root.pal;
+            pinned: root.start-pinned;
+            results: root.start-results;
+            all-apps: root.start-all;
+            recent: root.start-recent;
+            name: root.user-name;
+            initial: root.user-initial;
+            picture: root.user-picture;
+            has-picture: root.has-user-picture;
+            armed: root.start-armed;
+            query <=> root.start-query;
+            search-edited(q) => {
+                root.start-search(q);
+            }
+            launch(kind, i) => {
+                root.start-launch(kind, i);
+                root.start-open = false;
+            }
+            power(p) => {
+                root.start-power(p);
+            }
+            close => {
+                root.start-open = false;
             }
         }
     }

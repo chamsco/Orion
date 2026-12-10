@@ -12,6 +12,16 @@ pub struct Theme {
     pub accent_soft: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
+    /// Open panels: tinted at the top (island_top), then these, near black.
+    pub panel_mid: Rgba,
+    pub panel_bottom: Rgba,
+    /// Cards inside panels.
+    pub card: Rgba,
+    /// Switched-on tiles (Wi-Fi, Bluetooth) and the volume fill.
+    pub tile_on: Rgba,
+    pub tile_light: Rgba,
+    /// Text on those light tiles.
+    pub on_tile: Rgba,
 }
 
 pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -71,6 +81,12 @@ impl Theme {
             accent_soft: hsl(h, 0.46 * k, 0.24, 255),
             text: hsl(h, 0.30 * k, 0.96, 255),
             muted: hsl(h, 0.14 * k, 0.68, 255),
+            panel_mid: hsl(h, 0.30 * k, 0.055, 255),
+            panel_bottom: hsl(h, 0.20 * k, 0.025, 255),
+            card: hsl(h, 0.24 * k, 0.11, 235),
+            tile_on: hsl(ah, 0.70 * ak, 0.65, 255),
+            tile_light: hsl(ah, 0.64 * ak, 0.91, 255),
+            on_tile: hsl(ah, 0.70 * ak, 0.12, 255),
         }
     }
 }

@@ -16,10 +16,22 @@ pub struct OpenApp {
     pub hwnd: RawHwnd,
     pub exe: String,
     pub title: String,
+    pub minimized: bool,
 }
 
 /// One entry per executable (its first visible window), in z-order.
 pub fn list_open() -> Vec<OpenApp> {
+    let mut v: Vec<OpenApp> = Vec::new();
+    for w in list_windows() {
+        if !v.iter().any(|a| a.exe.eq_ignore_ascii_case(&w.exe)) {
+            v.push(w);
+        }
+    }
+    v
+}
+
+/// Every app window (the ones a taskbar would show), in z-order.
+pub fn list_windows() -> Vec<OpenApp> {
     unsafe extern "system" fn cb(h: HWND, data: LPARAM) -> BOOL {
         let out = unsafe { &mut *(data.0 as *mut Vec<OpenApp>) };
         unsafe {
@@ -48,9 +60,7 @@ pub fn list_open() -> Vec<OpenApp> {
                 return true.into();
             }
             if let Some(exe) = exe_path_of_pid(pid) {
-                if !out.iter().any(|a| a.exe.eq_ignore_ascii_case(&exe)) {
-                    out.push(OpenApp { hwnd: h.0 as isize, exe, title });
-                }
+                out.push(OpenApp { hwnd: h.0 as isize, exe, title, minimized: IsIconic(h).as_bool() });
             }
         }
         true.into()
@@ -80,6 +90,21 @@ pub fn activate(h: RawHwnd) {
     }
 }
 
+/// Minimise a window (the taskbar's "click the active app" behaviour).
+pub fn minimize(h: RawHwnd) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
+    }
+}
+
+pub fn is_foreground(h: RawHwnd) -> bool {
+    unsafe { GetForegroundWindow().0 as isize == h }
+}
+
+pub fn foreground() -> RawHwnd {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
 /// Open the Windows Start menu (Ctrl+Esc). Only ever called from a click on
 /// the Start button; never while game mode hides the bar.
 pub fn open_start() {
@@ -92,6 +117,7 @@ pub fn open_start() {
     }
 }
 
+#[derive(Clone)]
 pub struct IconImage {
     pub width: u32,
     pub height: u32,

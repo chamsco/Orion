@@ -58,7 +58,18 @@ fn main() {
     let apps: Vec<AppItem> = colors
         .iter()
         .zip(names)
-        .map(|(c, n)| AppItem { icon: solid(20, 20, *c), has_icon: true, title: n.into(), running: true, active: n == "Cursor" })
+        .map(|(c, n)| AppItem {
+            icon: solid(20, 20, *c),
+            has_icon: true,
+            title: n.into(),
+            running: true,
+            active: n == "Cursor",
+            windows: match n {
+                "File Explorer" => 2,
+                "Bb" | "Capy" | "Cauldron" => 0,
+                _ => 1,
+            },
+        })
         .collect();
     let n_apps = apps.len();
     ui.set_apps(slint::ModelRc::new(slint::VecModel::from(apps)));
@@ -171,8 +182,10 @@ fn main() {
     for r in hits.iter() {
         println!("hit x={:.0} y={:.0} w={:.0} h={:.0}", r.x, r.y, r.w, r.h);
     }
-    let apps_x = hits.row_data(3).unwrap().x;
-    let cell = |i: usize| at(apps_x + 8.0 + i as f32 * 28.0 + 14.0, 8.0 + 15.0);
+    let cell = |i: usize| {
+        let apps_x = ui.get_hit_rects().row_data(3).unwrap().x;
+        at(apps_x + 8.0 + i as f32 * 28.0 + 14.0, 8.0 + 15.0)
+    };
 
     ui.set_sound_live(false);
     advance(300);
@@ -252,6 +265,96 @@ fn main() {
             snap(&format!("close-{k}"));
         }
     }
+    // window peek: rest on File Explorer (2 windows)
+    let fe = names.iter().position(|n| *n == "File Explorer").unwrap() + 1;
+    {
+        let u = ui.as_weak();
+        let ic = solid(20, 20, colors[8]);
+        ui.on_wins_request(move |_i| {
+            let wins = vec![
+                WinItem { title: "orion-v3-win64 : Explorateur de fichiers".into(), icon: ic.clone(), has_icon: true, minimized: false },
+                WinItem { title: "Téléchargements".into(), icon: ic.clone(), has_icon: true, minimized: true },
+            ];
+            u.unwrap().set_wins(slint::ModelRc::new(slint::VecModel::from(wins)));
+        });
+    }
+    let ax = ui.get_hit_rects().row_data(3).unwrap().x;
+    move_to(at(ax + 8.0 + fe as f32 * 28.0 + 14.0, 23.0));
+    for k in 0..34 {
+        advance(20);
+        if k == 18 || k == 24 || k == 33 {
+            snap(&format!("wins-{k}"));
+        }
+    }
+    let wr = ui.get_hit_rects().row_data(6).unwrap();
+    println!("wins rect {:?} cols {}", (wr.x, wr.y, wr.w, wr.h), ui.get_wins_cols());
+    // move into the peek and hover the first card
+    move_to(at(wr.x + 60.0, wr.y + 60.0));
+    advance(400);
+    snap("wins-hover-card");
+    leave();
+    advance(800);
+
+    // quick settings: click the date/time island
+    let st = ui.get_hit_rects().row_data(1).unwrap();
+    click(at(st.x + st.w / 2.0, 22.0), PointerEventButton::Left);
+    for k in 0..24 {
+        advance(20);
+        if k == 5 || k == 11 || k == 23 {
+            snap(&format!("qs-{k}"));
+        }
+    }
+    let st2 = ui.get_hit_rects().row_data(1).unwrap();
+    println!("qs rect {:?}", (st2.x, st2.y, st2.w, st2.h));
+    move_to(at(st2.x + 40.0, 60.0));
+    advance(300);
+    snap("qs-open");
+    leave();
+    advance(1600);
+
+    // Start
+    let pin = |n: &str, c: [u8; 4]| StartApp { name: n.into(), icon: solid(32, 32, c), has_icon: true };
+    let pinned = vec![
+        pin("Bloodborne", [80, 20, 30, 255]), pin("Buzz", [220, 200, 40, 255]), pin("Capy", [200, 200, 210, 255]),
+        pin("Cauldron", [170, 150, 200, 255]), pin("Chatterino7", [60, 140, 220, 255]), pin("Cursor", [40, 40, 40, 255]),
+        pin("Discord", [88, 101, 242, 255]), pin("File Explorer", [235, 180, 60, 255]), pin("FL Studio 2026", [235, 120, 60, 255]),
+        pin("Google Chrome", [60, 170, 90, 255]), pin("Steam", [30, 50, 80, 255]), pin("Spotify", [30, 215, 96, 255]),
+    ];
+    ui.set_start_pinned(slint::ModelRc::new(slint::VecModel::from(pinned.clone())));
+    ui.set_start_all(slint::ModelRc::new(slint::VecModel::from(pinned.clone())));
+    let rec = |n: &str, sub: &str| RecentItem { name: n.into(), sub: sub.into(), icon: solid(24, 24, [200, 200, 210, 255]), has_icon: true };
+    ui.set_start_recent(slint::ModelRc::new(slint::VecModel::from(vec![
+        rec("Screenshot 2026-12-10 224102.png", "Pictures · now"),
+        rec("orion-v3-win64.zip", "Downloads · 2 h"),
+        rec("plan.md", "Documents · yesterday"),
+        rec("budget.xlsx", "Documents · Monday"),
+        rec("Valorant clip.mp4", "Videos · Sunday"),
+        rec("notes.txt", "Desktop · last week"),
+    ])));
+    {
+        let u = ui.as_weak();
+        let all = pinned.clone();
+        ui.on_start_search(move |q| {
+            let q = q.to_lowercase();
+            let r: Vec<StartApp> = all.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect();
+            u.unwrap().set_start_results(slint::ModelRc::new(slint::VecModel::from(r)));
+        });
+    }
+    click(cell(0), PointerEventButton::Left);
+    for k in 0..24 {
+        advance(20);
+        if k == 5 || k == 11 || k == 23 {
+            snap(&format!("start-{k}"));
+        }
+    }
+    ui.set_start_query("c".into());
+    ui.invoke_start_search("c".into());
+    advance(300);
+    snap("start-search");
+    ui.invoke_close_start();
+    advance(800);
+    snap("start-closed");
+
     // memory island menu
     let m = ui.get_hit_rects().row_data(0).unwrap();
     click(at(m.x + 30.0, 20.0), PointerEventButton::Right);
