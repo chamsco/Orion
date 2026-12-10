@@ -1,0 +1,364 @@
+// Orion bar: three islands (apps, pill, status) in one transparent window per
+// monitor. Rust owns all geometry (see orion-core::layout) so the Win32 window
+// region and this drawing always agree.
+
+export struct AppItem {
+    icon: image,
+    has-icon: bool,
+    title: string,
+    running: bool,
+    active: bool,
+}
+
+component Island inherits Rectangle {
+    background: #12141af0;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: #ffffff18;
+}
+
+component Glyph inherits Path {
+    in property <color> tint: #f2f3f7;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    width: 16px;
+    height: 16px;
+    fill: tint;
+}
+
+export component BarWindow inherits Window {
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    title: "Orion";
+
+    // Geometry, logical px, from Rust.
+    in property <length> bar-y: 6px;
+    in property <length> bar-h: 36px;
+    in property <length> apps-x;
+    in property <length> apps-w;
+    in property <length> status-x;
+    in property <length> status-w;
+    in property <length> pill-x;
+    in property <length> pill-w;
+    in property <length> pill-open-x;
+    in property <length> pill-open-w;
+    in property <length> pill-open-h;
+
+    // State, from Rust.
+    in property <color> accent: #8ab4ff;
+    in property <[AppItem]> apps;
+    in property <string> clock;
+    in property <string> detail;
+    in property <bool> has-media;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <image> artwork;
+    in property <bool> has-artwork;
+
+    out property <bool> pill-open: pill-touch.has-hover || play-ta.has-hover || prev-ta.has-hover || next-ta.has-hover;
+    property <bool> quit-armed: false;
+
+    callback app-clicked(int);
+    callback play-pause();
+    callback next();
+    callback previous();
+    callback quit();
+    callback pill-open-changed(bool);
+
+    changed pill-open => {
+        root.pill-open-changed(root.pill-open);
+    }
+
+    // ---- apps island ----
+    if root.apps-w > 0px: Island {
+        x: root.apps-x;
+        y: root.bar-y;
+        width: root.apps-w;
+        height: root.bar-h;
+        for app[i] in root.apps: Rectangle {
+            x: 6px + i * 34px;
+            width: 34px;
+            height: root.bar-h;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 9px;
+                background: app-ta.has-hover ? #ffffff22 : (app.active ? #ffffff14 : transparent);
+                animate background { duration: 120ms; }
+            }
+            if app.has-icon: Image {
+                source: app.icon;
+                width: 20px;
+                height: 20px;
+                image-fit: contain;
+            }
+            if !app.has-icon: Text {
+                text: "•";
+                color: #9aa0ae;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            // running marker
+            Rectangle {
+                y: root.bar-h - 6px;
+                x: (parent.width - self.width) / 2;
+                width: app.active ? 12px : 4px;
+                height: 3px;
+                border-radius: 2px;
+                background: root.accent;
+                visible: app.running;
+                animate width { duration: 150ms; }
+            }
+            app-ta := TouchArea {
+                clicked => { root.app-clicked(i); }
+            }
+        }
+    }
+
+    // ---- status island ----
+    Island {
+        x: root.status-x;
+        y: root.bar-y;
+        width: root.status-w;
+        height: root.bar-h;
+        if !root.quit-armed: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            alignment: center;
+            Text {
+                text: root.clock;
+                color: #f2f3f7;
+                font-size: 14px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.detail;
+                color: #9aa0ae;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.quit-armed: Text {
+            text: "Quit Orion";
+            color: #ff8a8a;
+            font-size: 13px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        status-ta := TouchArea {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                    root.quit-armed = !root.quit-armed;
+                }
+            }
+            clicked => {
+                if (root.quit-armed) {
+                    root.quit();
+                }
+            }
+        }
+        Timer {
+            interval: 4s;
+            running: root.quit-armed;
+            triggered => { root.quit-armed = false; }
+        }
+    }
+
+    // ---- the pill ----
+    Rectangle {
+        x: root.pill-open ? root.pill-open-x : root.pill-x;
+        y: root.bar-y;
+        width: root.pill-open ? root.pill-open-w : root.pill-w;
+        height: root.pill-open ? root.pill-open-h : root.bar-h;
+        border-radius: root.pill-open ? 28px : root.bar-h / 2;
+        background: #0c0d12f4;
+        border-width: 1px;
+        border-color: #ffffff18;
+        clip: true;
+        animate x, width, height, border-radius { duration: 240ms; easing: ease-out; }
+
+        pill-touch := TouchArea { }
+
+        // collapsed content
+        Rectangle {
+            opacity: root.pill-open ? 0 : 1;
+            animate opacity { duration: 120ms; }
+            if root.has-media: Rectangle {
+                if root.has-artwork: Image {
+                    x: 6px;
+                    y: 6px;
+                    width: 24px;
+                    height: 24px;
+                    source: root.artwork;
+                    image-fit: cover;
+                }
+                if !root.has-artwork: Rectangle {
+                    x: 6px;
+                    y: 6px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 7px;
+                    background: root.accent;
+                }
+                Text {
+                    x: 38px;
+                    width: root.pill-w - 50px;
+                    height: root.bar-h;
+                    text: root.media-title;
+                    color: #f2f3f7;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if !root.has-media: Text {
+                width: root.pill-w;
+                height: root.bar-h;
+                text: root.clock;
+                color: #f2f3f7;
+                font-size: 14px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // expanded content
+        Rectangle {
+            opacity: root.pill-open ? 1 : 0;
+            animate opacity { duration: 160ms; }
+            Rectangle {
+                visible: root.has-media;
+                if root.has-artwork: Image {
+                    x: 16px;
+                    y: 20px;
+                    width: 78px;
+                    height: 78px;
+                    source: root.artwork;
+                    image-fit: cover;
+                }
+                if !root.has-artwork: Rectangle {
+                    x: 16px;
+                    y: 20px;
+                    width: 78px;
+                    height: 78px;
+                    border-radius: 14px;
+                    background: root.accent;
+                }
+                Text {
+                    x: 108px;
+                    y: 18px;
+                    width: root.pill-open-w - 124px;
+                    text: root.media-title;
+                    color: #f2f3f7;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    x: 108px;
+                    y: 40px;
+                    width: root.pill-open-w - 124px;
+                    text: root.media-artist;
+                    color: #9aa0ae;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                // progress
+                Rectangle {
+                    x: 108px;
+                    y: 66px;
+                    width: root.pill-open-w - 124px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff22;
+                    Rectangle {
+                        width: parent.width * clamp(root.progress, 0, 1);
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: root.accent;
+                    }
+                }
+                // controls
+                prev-btn := Rectangle {
+                    x: 108px + 40px;
+                    y: 78px;
+                    width: 32px;
+                    height: 28px;
+                    Glyph {
+                        x: 8px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                        commands: "M 2 2 L 4.5 2 L 4.5 14 L 2 14 Z M 14 2 L 5.5 8 L 14 14 Z";
+                    }
+                    prev-ta := TouchArea { clicked => { root.previous(); } }
+                }
+                play-btn := Rectangle {
+                    x: 108px + 84px;
+                    y: 74px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: play-ta.has-hover ? #ffffff30 : #ffffff1c;
+                    if !root.playing: Glyph {
+                        x: 10px;
+                        y: 10px;
+                        width: 16px;
+                        height: 16px;
+                        commands: "M 4 2 L 14 8 L 4 14 Z";
+                    }
+                    if root.playing: Glyph {
+                        x: 10px;
+                        y: 10px;
+                        width: 16px;
+                        height: 16px;
+                        commands: "M 3 2 L 7 2 L 7 14 L 3 14 Z M 9 2 L 13 2 L 13 14 L 9 14 Z";
+                    }
+                    play-ta := TouchArea { clicked => { root.play-pause(); } }
+                }
+                next-btn := Rectangle {
+                    x: 108px + 132px;
+                    y: 78px;
+                    width: 32px;
+                    height: 28px;
+                    Glyph {
+                        x: 8px;
+                        y: 6px;
+                        width: 16px;
+                        height: 16px;
+                        commands: "M 11.5 2 L 14 2 L 14 14 L 11.5 14 Z M 2 2 L 10.5 8 L 2 14 Z";
+                    }
+                    next-ta := TouchArea { clicked => { root.next(); } }
+                }
+            }
+            Rectangle {
+                visible: !root.has-media;
+                Text {
+                    y: 24px;
+                    width: root.pill-open-w;
+                    text: root.clock;
+                    color: #f2f3f7;
+                    font-size: 34px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    y: 74px;
+                    width: root.pill-open-w;
+                    text: "Nothing playing";
+                    color: #9aa0ae;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

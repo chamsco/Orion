@@ -1,0 +1,7 @@
+//! Everything that touches the OS. The UI crate never calls Win32 directly,
+//! so a toolkit failure costs us the UI only.
+pub mod palette;
+pub mod state;
+
+#[cfg(windows)]
+pub mod win;

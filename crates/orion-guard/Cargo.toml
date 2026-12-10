@@ -1,0 +1,9 @@
+[package]
+name = "orion-guard"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+orion-platform = { path = "../orion-platform" }
+tracing = "0.1"

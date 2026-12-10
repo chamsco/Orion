@@ -1,0 +1,5 @@
+//! Orion core: config, layout maths and pill priority. No Windows or UI code,
+//! so everything here is unit-tested on any OS.
+pub mod config;
+pub mod layout;
+pub mod pill;

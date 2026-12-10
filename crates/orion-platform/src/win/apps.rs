@@ -1,0 +1,153 @@
+//! Open top-level windows (for the apps island), switching, and exe icons.
+use super::{game::exe_path_of_pid, hwnd, wide, RawHwnd};
+use windows::core::{BOOL, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetDC, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
+};
+use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenApp {
+    pub hwnd: RawHwnd,
+    pub exe: String,
+    pub title: String,
+}
+
+/// One entry per executable (its first visible window), in z-order.
+pub fn list_open() -> Vec<OpenApp> {
+    unsafe extern "system" fn cb(h: HWND, data: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(data.0 as *mut Vec<OpenApp>) };
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
+                return true.into();
+            }
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TOOLWINDOW.0 != 0 && ex & WS_EX_APPWINDOW.0 == 0 {
+                return true.into();
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+            if cloaked != 0 {
+                return true.into();
+            }
+            let len = GetWindowTextLengthW(h);
+            if len == 0 {
+                return true.into();
+            }
+            let mut tb = vec![0u16; len as usize + 1];
+            let n = GetWindowTextW(h, &mut tb);
+            let title = String::from_utf16_lossy(&tb[..n as usize]);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == std::process::id() {
+                return true.into();
+            }
+            if let Some(exe) = exe_path_of_pid(pid) {
+                if !out.iter().any(|a| a.exe.eq_ignore_ascii_case(&exe)) {
+                    out.push(OpenApp { hwnd: h.0 as isize, exe, title });
+                }
+            }
+        }
+        true.into()
+    }
+    let mut v: Vec<OpenApp> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    v
+}
+
+/// Bring a window to the front (restoring it if minimised). Windows limits
+/// who may do this; the standard Alt-key nudge makes it work after a click on
+/// our own overlay.
+pub fn activate(h: RawHwnd) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
+    let hw = hwnd(h);
+    unsafe {
+        if IsIconic(hw).as_bool() {
+            let _ = ShowWindow(hw, SW_RESTORE);
+        }
+        if !SetForegroundWindow(hw).as_bool() {
+            keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+            let _ = SetForegroundWindow(hw);
+        }
+    }
+}
+
+pub struct IconImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// The executable's shell icon as RGBA8.
+pub fn icon_rgba(exe: &str) -> Option<IconImage> {
+    let path = wide(exe);
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        let r = SHGetFileInfoW(
+            PCWSTR(path.as_ptr()),
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if r == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let mut ii = ICONINFO::default();
+        let got = GetIconInfo(info.hIcon, &mut ii).is_ok();
+        let mut out = None;
+        if got && !ii.hbmColor.is_invalid() {
+            let mut bm = BITMAP::default();
+            GetObjectW(HGDIOBJ(ii.hbmColor.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
+            let (w, h) = (bm.bmWidth, bm.bmHeight);
+            if w > 0 && h > 0 {
+                let mut bi = BITMAPINFO::default();
+                bi.bmiHeader = BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                };
+                let mut px = vec![0u8; (w * h * 4) as usize];
+                let screen = GetDC(None);
+                let dc = CreateCompatibleDC(Some(screen));
+                let lines = GetDIBits(dc, ii.hbmColor, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+                let _ = DeleteDC(dc);
+                ReleaseDC(None, screen);
+                if lines != 0 {
+                    for p in px.chunks_exact_mut(4) {
+                        p.swap(0, 2); // BGRA -> RGBA
+                    }
+                    // Icons without an alpha channel come back fully transparent.
+                    if px.chunks_exact(4).all(|p| p[3] == 0) {
+                        for p in px.chunks_exact_mut(4) {
+                            p[3] = 255;
+                        }
+                    }
+                    out = Some(IconImage { width: w as u32, height: h as u32, rgba: px });
+                }
+            }
+        }
+        if got {
+            if !ii.hbmColor.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(ii.hbmColor.0));
+            }
+            if !ii.hbmMask.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
+            }
+        }
+        let _ = DestroyIcon(info.hIcon);
+        out
+    }
+}
