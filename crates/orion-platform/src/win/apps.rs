@@ -80,6 +80,18 @@ pub fn activate(h: RawHwnd) {
     }
 }
 
+/// Open the Windows Start menu (Ctrl+Esc). Only ever called from a click on
+/// the Start button; never while game mode hides the bar.
+pub fn open_start() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_CONTROL, VK_ESCAPE};
+    unsafe {
+        keybd_event(VK_CONTROL.0 as u8, 0, Default::default(), 0);
+        keybd_event(VK_ESCAPE.0 as u8, 0, Default::default(), 0);
+        keybd_event(VK_ESCAPE.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        keybd_event(VK_CONTROL.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
 pub struct IconImage {
     pub width: u32,
     pub height: u32,

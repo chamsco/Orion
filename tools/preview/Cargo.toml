@@ -1,0 +1,17 @@
+# Dev tool: renders the bar UI to PNGs with Slint's software renderer, on any
+# OS, so the look and the animations can be checked without Windows.
+# Standalone workspace on purpose: not part of the Windows build.
+[workspace]
+
+[package]
+name = "orion-preview"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "1.19"

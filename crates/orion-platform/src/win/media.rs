@@ -16,6 +16,8 @@ pub struct Artwork {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Dominant colour, for the panel's background glow.
+    pub accent: (u8, u8, u8),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,5 +150,6 @@ fn artwork(s: &GlobalSystemMediaTransportControlsSession) -> Option<Artwork> {
     let mut buf = vec![0u8; size as usize];
     reader.ReadBytes(&mut buf).ok()?;
     let img = image::load_from_memory(&buf).ok()?.thumbnail(160, 160).to_rgba8();
-    Some(Artwork { width: img.width(), height: img.height(), rgba: img.into_raw() })
+    let accent = crate::palette::accent_from_rgba(img.as_raw(), img.width(), img.height());
+    Some(Artwork { width: img.width(), height: img.height(), rgba: img.into_raw(), accent })
 }

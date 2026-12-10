@@ -1,79 +1,85 @@
-//! Island geometry in logical (DPI-independent) pixels. The same numbers feed
-//! the Slint UI and the window region that makes everything else click-through.
+//! Geometry shared by the UI and the window region. The Slint UI owns the
+//! island layout (content decides widths) and reports each island's *target*
+//! rectangle; this module turns those into the click-through region, growing
+//! it before an animation starts and shrinking it only once it has settled.
+use std::time::{Duration, Instant};
+
+/// Top margin of the islands (logical px). Matches the reference bar.
+pub const TOP: f32 = 8.0;
+pub const ISLAND_H: f32 = 30.0;
+pub const PILL_H: f32 = 36.0;
+/// Strip reserved with the AppBar so maximised windows start below the bar.
+pub const RESERVE_H: f32 = 46.0;
+/// Height of the overlay window. Deliberately NOT the whole monitor: a
+/// topmost window covering a monitor is treated by Windows as a fullscreen
+/// app, which upsets the taskbar (auto-hide flicker) and game detection.
+pub const OVERLAY_H: f32 = 300.0;
+/// Longest island animation; the region shrinks only after this.
+pub const ANIM: Duration = Duration::from_millis(650);
+/// Extra room while animating, for spring overshoot.
+const ANIM_PAD: f32 = 14.0;
+/// Always-on padding so anti-aliased edges are not cut off by the region.
+const AA_PAD: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Rect {
+pub struct HitRect {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Corner radius.
+    pub r: f32,
 }
 
-impl Rect {
-    pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
-    }
+impl HitRect {
     pub fn is_empty(&self) -> bool {
-        self.w <= 0.0 || self.h <= 0.0
+        self.w <= 0.5 || self.h <= 0.5
+    }
+    pub fn inflate(&self, d: f32) -> Self {
+        HitRect { x: self.x - d, y: self.y - d, w: self.w + 2.0 * d, h: self.h + 2.0 * d, r: self.r + d }
     }
 }
 
-pub const MARGIN_TOP: f32 = 6.0;
-pub const BAR_H: f32 = 36.0;
-pub const MARGIN_SIDE: f32 = 8.0;
-pub const GAP: f32 = 6.0;
-/// Space the AppBar reserves at the top (islands plus breathing room).
-pub const RESERVE_H: f32 = MARGIN_TOP + BAR_H + 6.0;
-
-pub const APP_CELL: f32 = 34.0;
-pub const APP_PAD: f32 = 6.0;
-pub const STATUS_W: f32 = 168.0;
-pub const PILL_W: f32 = 176.0;
-pub const PILL_OPEN_W: f32 = 380.0;
-pub const PILL_OPEN_H: f32 = 118.0;
-pub const RADIUS_BAR: f32 = BAR_H / 2.0;
-pub const RADIUS_OPEN: f32 = 28.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Layout {
-    pub apps: Rect,
-    pub status: Rect,
-    pub pill: Rect,
-    pub pill_open: Rect,
+fn padded(rects: &[HitRect], pad: f32) -> Vec<HitRect> {
+    rects.iter().filter(|r| !r.is_empty()).map(|r| r.inflate(pad)).collect()
 }
 
-impl Layout {
-    pub fn compute(screen_w: f32, app_count: usize) -> Self {
-        let apps_w = if app_count == 0 {
-            0.0
-        } else {
-            APP_PAD * 2.0 + APP_CELL * app_count as f32
-        };
-        // Never let the apps island run into the pill.
-        let max_apps = ((screen_w - PILL_OPEN_W) / 2.0 - MARGIN_SIDE - GAP).max(0.0);
-        let apps_w = apps_w.min(max_apps);
-        let cx = screen_w / 2.0;
-        Layout {
-            apps: Rect { x: MARGIN_SIDE, y: MARGIN_TOP, w: apps_w, h: BAR_H },
-            status: Rect { x: screen_w - MARGIN_SIDE - STATUS_W, y: MARGIN_TOP, w: STATUS_W, h: BAR_H },
-            pill: Rect { x: cx - PILL_W / 2.0, y: MARGIN_TOP, w: PILL_W, h: BAR_H },
-            pill_open: Rect { x: cx - PILL_OPEN_W / 2.0, y: MARGIN_TOP, w: PILL_OPEN_W, h: PILL_OPEN_H },
+/// Decides which region to apply as island targets change.
+#[derive(Debug, Default)]
+pub struct RegionPlanner {
+    target: Vec<HitRect>,
+    settle_at: Option<Instant>,
+}
+
+impl RegionPlanner {
+    /// Feed the current targets. Returns a region to apply when it changed.
+    pub fn update(&mut self, targets: &[HitRect], now: Instant) -> Option<Vec<HitRect>> {
+        if targets == self.target.as_slice() {
+            return self.tick(now);
+        }
+        // Union of where things are and where they are going, so nothing is
+        // clipped mid-animation.
+        let mut region = padded(&self.target, ANIM_PAD);
+        region.extend(padded(targets, ANIM_PAD));
+        self.target = targets.to_vec();
+        self.settle_at = Some(now + ANIM);
+        Some(region)
+    }
+
+    /// Call regularly; returns the tight region once the animation is over.
+    pub fn tick(&mut self, now: Instant) -> Option<Vec<HitRect>> {
+        match self.settle_at {
+            Some(t) if now >= t => {
+                self.settle_at = None;
+                Some(padded(&self.target, AA_PAD))
+            }
+            _ => None,
         }
     }
 
-    /// Rectangles (with corner radius) that must receive mouse input.
-    pub fn hit_regions(&self, pill_open: bool) -> Vec<(Rect, f32)> {
-        let mut v = Vec::with_capacity(3);
-        if !self.apps.is_empty() {
-            v.push((self.apps, RADIUS_BAR));
-        }
-        v.push((self.status, RADIUS_BAR));
-        if pill_open {
-            v.push((self.pill_open, RADIUS_OPEN));
-        } else {
-            v.push((self.pill, RADIUS_BAR));
-        }
-        v
+    /// Forget the state (e.g. after the window was re-created).
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -81,30 +87,38 @@ impl Layout {
 mod tests {
     use super::*;
 
-    #[test]
-    fn pill_is_centred() {
-        let l = Layout::compute(1920.0, 3);
-        assert_eq!(l.pill.x + l.pill.w / 2.0, 960.0);
-        assert_eq!(l.pill_open.x + l.pill_open.w / 2.0, 960.0);
+    fn r(x: f32, w: f32) -> HitRect {
+        HitRect { x, y: TOP, w, h: ISLAND_H, r: ISLAND_H / 2.0 }
     }
 
     #[test]
-    fn apps_island_is_capped_and_never_overlaps_pill() {
-        let l = Layout::compute(1280.0, 200);
-        assert!(l.apps.x + l.apps.w + GAP <= l.pill_open.x + 0.001);
+    fn grows_at_once_then_settles_tight() {
+        let mut p = RegionPlanner::default();
+        let t0 = Instant::now();
+        let a = vec![r(100.0, 50.0)];
+        let first = p.update(&a, t0).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].w > 50.0 + 2.0 * AA_PAD); // animation padding
+        assert_eq!(p.update(&a, t0 + Duration::from_millis(10)), None);
+        let settled = p.tick(t0 + ANIM).unwrap();
+        assert_eq!(settled, vec![a[0].inflate(AA_PAD)]);
+        assert_eq!(p.tick(t0 + ANIM * 2), None);
     }
 
     #[test]
-    fn no_apps_means_no_island() {
-        let l = Layout::compute(1920.0, 0);
-        assert!(l.apps.is_empty());
-        assert_eq!(l.hit_regions(false).len(), 2);
+    fn change_covers_old_and_new() {
+        let mut p = RegionPlanner::default();
+        let t0 = Instant::now();
+        p.update(&[r(100.0, 50.0)], t0);
+        let mid = p.update(&[r(300.0, 80.0)], t0 + ANIM).unwrap();
+        assert_eq!(mid.len(), 2);
     }
 
     #[test]
-    fn open_pill_replaces_collapsed_region() {
-        let l = Layout::compute(1920.0, 2);
-        let r = l.hit_regions(true);
-        assert_eq!(r.last().unwrap().0, l.pill_open);
+    fn empty_rects_are_dropped() {
+        let mut p = RegionPlanner::default();
+        let t0 = Instant::now();
+        let region = p.update(&[r(0.0, 0.0), r(10.0, 20.0)], t0).unwrap();
+        assert_eq!(region.len(), 1);
     }
 }

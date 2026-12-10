@@ -1,0 +1,95 @@
+//! Colours derived from one accent hue (normally the wallpaper's). Values
+//! were matched against the reference bar on a pink wallpaper: island
+//! hsl(h, .37, .15) to hsl(h, .37, .12), accent hsl(h, .59, .75).
+
+pub type Rgba = (u8, u8, u8, u8);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Theme {
+    pub island_top: Rgba,
+    pub island_bottom: Rgba,
+    pub accent: Rgba,
+    pub accent_soft: Rgba,
+    pub text: Rgba,
+    pub muted: Rgba,
+}
+
+pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    (h, s, l)
+}
+
+pub fn hsl(h: f32, s: f32, l: f32, a: u8) -> Rgba {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (h.rem_euclid(360.0)) / 60.0;
+    let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let f = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    (f(r), f(g), f(b), a)
+}
+
+impl Theme {
+    pub fn from_accent(r: u8, g: u8, b: u8) -> Self {
+        let (h, s, _) = rgb_to_hsl(r, g, b);
+        // Grey wallpapers get a neutral bar instead of a random tint.
+        let k = (s / 0.25).clamp(0.0, 1.0);
+        Theme {
+            island_top: hsl(h, 0.37 * k, 0.15, 247),
+            island_bottom: hsl(h, 0.37 * k, 0.12, 247),
+            accent: hsl(h, 0.59 * k.max(0.4), 0.75, 255),
+            accent_soft: hsl(h, 0.46 * k, 0.24, 255),
+            text: hsl(h, 0.30 * k, 0.96, 255),
+            muted: hsl(h, 0.14 * k, 0.68, 255),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_reference_on_pink() {
+        // Reference island top colour was (52, 24, 47) at hue ~311.
+        let t = Theme::from_accent(229, 155, 216);
+        let (r, g, b, _) = t.island_top;
+        assert!((r as i32 - 52).abs() <= 4 && (g as i32 - 24).abs() <= 4 && (b as i32 - 47).abs() <= 4, "{r} {g} {b}");
+    }
+
+    #[test]
+    fn hsl_round_trip() {
+        let (h, s, l) = rgb_to_hsl(229, 155, 216);
+        let (r, g, b, _) = hsl(h, s, l, 255);
+        assert!((r as i32 - 229).abs() <= 1 && (g as i32 - 155).abs() <= 1 && (b as i32 - 216).abs() <= 1);
+    }
+
+    #[test]
+    fn grey_is_neutral() {
+        let t = Theme::from_accent(120, 120, 120);
+        let (r, g, b, _) = t.island_top;
+        assert_eq!((r, g), (g, b));
+    }
+}

@@ -1,6 +1,19 @@
-// Orion bar: three islands (apps, pill, status) in one transparent window per
-// monitor. Rust owns all geometry (see orion-core::layout) so the Win32 window
-// region and this drawing always agree.
+// Orion bar. A centred cluster of islands, matching the reference layout:
+//
+//   [memory] [date · time · battery] [   pill   ] [Start + apps]
+//
+// The pill stays centred; its neighbours hang off its sides, so when the pill
+// morphs (hover, open) they slide with it. Slint owns the geometry and
+// exports each island's *target* rectangle (`hit-rects`) so Rust can cut the
+// window region (click-through everywhere else).
+
+export struct HitRect {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    r: length,
+}
 
 export struct AppItem {
     icon: image,
@@ -11,14 +24,14 @@ export struct AppItem {
 }
 
 component Island inherits Rectangle {
-    background: #12141af0;
+    in property <color> c-top;
+    in property <color> c-bottom;
+    background: @linear-gradient(180deg, c-top 0%, c-bottom 100%);
     border-radius: self.height / 2;
-    border-width: 1px;
-    border-color: #ffffff18;
 }
 
 component Glyph inherits Path {
-    in property <color> tint: #f2f3f7;
+    in property <color> tint: white;
     viewbox-width: 16;
     viewbox-height: 16;
     width: 16px;
@@ -26,337 +39,630 @@ component Glyph inherits Path {
     fill: tint;
 }
 
+component WinLogo inherits Rectangle {
+    in property <length> s: 16px;
+    property <length> q: (s - 1.5px) / 2;
+    property <brush> b: @linear-gradient(135deg, #6fd8ff 0%, #1b8cf2 100%);
+    width: s;
+    height: s;
+    Rectangle { x: 0; y: 0; width: q; height: q; background: b; border-radius: 1px; }
+    Rectangle { x: q + 1.5px; y: 0; width: q; height: q; background: b; border-radius: 1px; }
+    Rectangle { x: 0; y: q + 1.5px; width: q; height: q; background: b; border-radius: 1px; }
+    Rectangle { x: q + 1.5px; y: q + 1.5px; width: q; height: q; background: b; border-radius: 1px; }
+}
+
 export component BarWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
     title: "Orion";
+    default-font-family: "Segoe UI Variable Text";
 
-    // Geometry, logical px, from Rust.
-    in property <length> bar-y: 6px;
-    in property <length> bar-h: 36px;
-    in property <length> apps-x;
-    in property <length> apps-w;
-    in property <length> status-x;
-    in property <length> status-w;
-    in property <length> pill-x;
-    in property <length> pill-w;
-    in property <length> pill-open-x;
-    in property <length> pill-open-w;
-    in property <length> pill-open-h;
+    // ---- theme (from Rust, derived from the wallpaper) ----
+    in property <color> island-top: #34172f;
+    in property <color> island-bottom: #2b1426;
+    in property <color> accent: #e59bd8;
+    in property <color> accent-soft: #371b49;
+    in property <color> text-c: #f6eef4;
+    in property <color> muted-c: #b9a7b4;
+    in property <color> glow: #5f2d31;
 
-    // State, from Rust.
-    in property <color> accent: #8ab4ff;
+    // ---- data (from Rust) ----
     in property <[AppItem]> apps;
-    in property <string> clock;
-    in property <string> detail;
+    in property <string> time-text: "22:17";
+    in property <string> date-short: "jeu. 10";
+    in property <string> date-long: "jeudi 10 décembre";
+    in property <string> greeting: "Good evening";
+    in property <string> battery-text;
+    in property <float> battery-frac;
+    in property <bool> battery-charging;
+    in property <bool> mem-visible: true;
+    in property <string> mem-pct-text: "88%";
+    in property <string> mem-used-text: "27.3 GB";
+    in property <float> mem-frac: 0.88;
     in property <bool> has-media;
     in property <string> media-title;
     in property <string> media-artist;
+    in property <string> media-elapsed;
     in property <bool> playing;
     in property <float> progress;
     in property <image> artwork;
     in property <bool> has-artwork;
 
-    out property <bool> pill-open: pill-touch.has-hover || play-ta.has-hover || prev-ta.has-hover || next-ta.has-hover;
+    // ---- state ----
+    in-out property <bool> pill-open: false;
     property <bool> quit-armed: false;
+    property <int> apps-hover-i: -1;
+    property <bool> pill-hover: pill-ta.has-hover;
+    property <bool> panel-hover: pill-ta.has-hover || prev-ta.has-hover || play-ta.has-hover || next-ta.has-hover || head-ta.has-hover;
 
     callback app-clicked(int);
+    callback start-clicked();
     callback play-pause();
     callback next();
     callback previous();
     callback quit();
-    callback pill-open-changed(bool);
 
-    changed pill-open => {
-        root.pill-open-changed(root.pill-open);
+    // ---- geometry ----
+    property <length> top: 8px;
+    property <length> ih: 30px;      // island height
+    property <length> ph: 36px;      // pill height when closed
+    property <length> gap: 20px;
+    property <length> cell: 28px;
+    property <length> apps-pad: 8px;
+
+    property <bool> status-visible: !root.pill-open || root.battery-text != "";
+
+    // Targets: where things are going (no animation). Hit rects use these.
+    property <length> pill-w-t: root.pill-open ? 380px : max(220px, min(340px, pill-idle.preferred-width)) + (root.pill-hover ? 10px : 0px);
+    property <length> pill-h-t: root.pill-open ? (root.has-media ? 172px : 84px) : root.ph;
+    property <length> pill-r-t: root.pill-open ? 26px : root.ph / 2;
+    property <length> pill-x-t: (root.width - root.pill-w-t) / 2;
+    property <length> status-w-t: root.status-visible ? status-row.preferred-width : 0px;
+    property <length> status-x-t: root.pill-x-t - (root.status-visible ? root.gap : 0px) - root.status-w-t;
+    property <length> mem-w-t: root.mem-visible ? mem-row.preferred-width : 0px;
+    property <length> mem-x-t: root.status-x-t - (root.mem-visible ? root.gap : 0px) - root.mem-w-t;
+    property <length> apps-w-t: root.apps-pad * 2 + (root.apps.length + 1) * root.cell;
+    property <length> apps-x-t: root.pill-x-t + root.pill-w-t + root.gap;
+    property <length> bump-cx-t: root.apps-x-t + root.apps-pad + root.apps-hover-i * root.cell + root.cell / 2;
+    property <string> tip-text: root.apps-hover-i == 0 ? "Start" : root.apps-hover-i > 0 ? root.apps[root.apps-hover-i - 1].title : "";
+    property <length> tip-w: min(260px, tip-label.preferred-width + 20px);
+
+    out property <[HitRect]> hit-rects: [
+        { x: root.mem-x-t, y: root.top, w: root.mem-w-t, h: root.ih, r: root.ih / 2 },
+        { x: root.status-x-t, y: root.top, w: root.status-w-t, h: root.ih, r: root.ih / 2 },
+        { x: root.pill-x-t, y: root.top, w: root.pill-w-t, h: root.pill-h-t, r: root.pill-r-t },
+        { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih, r: root.ih / 2 },
+        { x: root.bump-cx-t - 46px, y: root.top, w: root.apps-hover-i >= 0 ? 92px : 0px, h: root.ih + 10px, r: 12px },
+        { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.apps-hover-i >= 0 ? root.tip-w : 0px, h: 24px, r: 12px },
+    ];
+
+    // Close the open panel a moment after the pointer leaves it.
+    Timer {
+        interval: 700ms;
+        running: root.pill-open && !root.panel-hover;
+        triggered => { root.pill-open = false; }
+    }
+    Timer {
+        interval: 4s;
+        running: root.quit-armed;
+        triggered => { root.quit-armed = false; }
     }
 
-    // ---- apps island ----
-    if root.apps-w > 0px: Island {
-        x: root.apps-x;
-        y: root.bar-y;
-        width: root.apps-w;
-        height: root.bar-h;
-        for app[i] in root.apps: Rectangle {
-            x: 6px + i * 34px;
-            width: 34px;
-            height: root.bar-h;
+    // ================= memory island =================
+    mem := Island {
+        c-top: root.island-top;
+        c-bottom: root.island-bottom;
+        y: root.top;
+        height: root.ih;
+        width: root.mem-w-t;
+        x: status.x - (root.mem-visible ? root.gap : 0px) - self.width;
+        opacity: min(1, self.width / 28px);
+        clip: true;
+        animate width { duration: 380ms; easing: spring(0.2); }
+        mem-row := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 11px;
+            spacing: 6px;
+            alignment: start;
             Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: 9px;
-                background: app-ta.has-hover ? #ffffff22 : (app.active ? #ffffff14 : transparent);
-                animate background { duration: 120ms; }
+                width: 15px;
+                // chip icon
+                Rectangle {
+                    y: (parent.height - 11px) / 2;
+                    width: 15px;
+                    height: 11px;
+                    border-radius: 3px;
+                    background: root.accent;
+                    Rectangle { x: 3px; y: 4px; width: 2px; height: 3px; background: root.island-bottom; }
+                    Rectangle { x: 6.5px; y: 4px; width: 2px; height: 3px; background: root.island-bottom; }
+                    Rectangle { x: 10px; y: 4px; width: 2px; height: 3px; background: root.island-bottom; }
+                }
             }
-            if app.has-icon: Image {
-                source: app.icon;
-                width: 20px;
-                height: 20px;
-                image-fit: contain;
-            }
-            if !app.has-icon: Text {
-                text: "•";
-                color: #9aa0ae;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            // running marker
-            Rectangle {
-                y: root.bar-h - 6px;
-                x: (parent.width - self.width) / 2;
-                width: app.active ? 12px : 4px;
-                height: 3px;
-                border-radius: 2px;
-                background: root.accent;
-                visible: app.running;
-                animate width { duration: 150ms; }
-            }
-            app-ta := TouchArea {
-                clicked => { root.app-clicked(i); }
-            }
-        }
-    }
-
-    // ---- status island ----
-    Island {
-        x: root.status-x;
-        y: root.bar-y;
-        width: root.status-w;
-        height: root.bar-h;
-        if !root.quit-armed: HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 14px;
-            spacing: 10px;
-            alignment: center;
             Text {
-                text: root.clock;
-                color: #f2f3f7;
-                font-size: 14px;
+                text: root.mem-pct-text;
+                color: root.text-c;
+                font-size: 12px;
                 font-weight: 700;
                 vertical-alignment: center;
             }
             Text {
-                text: root.detail;
-                color: #9aa0ae;
-                font-size: 11px;
+                text: root.mem-used-text;
+                color: root.muted-c;
+                font-size: 11.5px;
+                font-weight: 600;
                 vertical-alignment: center;
-                overflow: elide;
+            }
+            Rectangle {
+                width: 40px;
+                Rectangle {
+                    y: (parent.height - 6px) / 2;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: #ffffff1f;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.mem-frac, 0, 1);
+                        height: parent.height;
+                        border-radius: 3px;
+                        background: root.accent;
+                        animate width { duration: 400ms; easing: ease-out-quart; }
+                    }
+                }
             }
         }
-        if root.quit-armed: Text {
-            text: "Quit Orion";
-            color: #ff8a8a;
-            font-size: 13px;
-            font-weight: 700;
+    }
+
+    // ================= status island =================
+    status := Island {
+        c-top: root.island-top;
+        c-bottom: root.island-bottom;
+        y: root.top;
+        height: root.ih;
+        width: root.status-w-t;
+        x: pill.x - (root.status-visible ? root.gap : 0px) - self.width;
+        // Collapse as a shrinking island, not a fading ghost.
+        opacity: min(1, self.width / 28px);
+        clip: true;
+        animate width { duration: 380ms; easing: spring(0.2); }
+        status-row := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 7px;
+            alignment: start;
+            if !root.pill-open: Text {
+                text: root.date-short;
+                color: root.muted-c;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if !root.pill-open: Text {
+                text: root.time-text;
+                color: root.text-c;
+                font-size: 12px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            if root.battery-text != "": HorizontalLayout {
+                spacing: 4px;
+                Rectangle {
+                    width: 20px;
+                    Rectangle {
+                        y: (parent.height - 10px) / 2;
+                        width: 17px;
+                        height: 10px;
+                        border-radius: 3px;
+                        border-width: 1.2px;
+                        border-color: root.muted-c;
+                        Rectangle {
+                            x: 2px;
+                            y: 2px;
+                            width: (parent.width - 4px) * clamp(root.battery-frac, 0, 1);
+                            height: parent.height - 4px;
+                            border-radius: 1.5px;
+                            background: root.battery-charging ? #7be08a : root.text-c;
+                        }
+                    }
+                    Rectangle {
+                        x: 17.5px;
+                        y: (parent.height - 4px) / 2;
+                        width: 1.5px;
+                        height: 4px;
+                        background: root.muted-c;
+                    }
+                }
+                Text {
+                    text: root.battery-text;
+                    color: root.text-c;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ================= apps island =================
+    // Hover bump: a soft wave under the hovered icon, drawn before the island
+    // so the two read as one shape.
+    bump := Path {
+        property <length> cx: apps.x + root.apps-pad + max(0, root.apps-hover-i) * root.cell + root.cell / 2;
+        x: self.cx - 46px;
+        y: root.top + root.ih - 1px;
+        width: 92px;
+        height: root.apps-hover-i >= 0 ? 10px : 1px;
+        viewbox-width: 92;
+        viewbox-height: 10;
+        commands: "M 0 0 C 20 0 22 10 36 10 L 56 10 C 70 10 72 0 92 0 Z";
+        fill: root.island-bottom;
+        opacity: root.apps-hover-i >= 0 ? 1 : 0;
+        animate height { duration: 340ms; easing: spring(0.3); }
+        animate x { duration: 260ms; easing: spring(0.15); }
+        animate opacity { duration: 120ms; }
+    }
+
+    apps := Island {
+        c-top: root.island-top;
+        c-bottom: root.island-bottom;
+        y: root.top;
+        height: root.ih;
+        width: root.apps-w-t;
+        x: pill.x + pill.width + root.gap;
+        animate width { duration: 380ms; easing: spring(0.2); }
+    }
+
+    // App cells sit outside the island so magnified icons can drop into the bump.
+    start-cell := Rectangle {
+        property <length> s: root.apps-hover-i == 0 ? 21px : root.apps-hover-i == 1 ? 18px : 16px;
+        x: apps.x + root.apps-pad;
+        y: root.top;
+        width: root.cell;
+        height: root.ih;
+        WinLogo {
+            s: parent.s;
+            x: (parent.width - self.width) / 2;
+            y: (root.apps-hover-i == 0 ? 19px : root.ih / 2) - self.height / 2;
+            animate s, y { duration: 300ms; easing: spring(0.3); }
+        }
+        TouchArea {
+            clicked => { root.start-clicked(); }
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.apps-hover-i = 0;
+                } else if (root.apps-hover-i == 0) {
+                    root.apps-hover-i = -1;
+                }
+            }
+        }
+    }
+
+    for app[i] in root.apps: app-cell := Rectangle {
+        property <int> d: root.apps-hover-i < 0 ? 99 : abs(root.apps-hover-i - (i + 1));
+        property <length> s: self.d == 0 ? 27px : self.d == 1 ? 22px : 20px;
+        x: apps.x + root.apps-pad + (i + 1) * root.cell;
+        y: root.top;
+        width: root.cell;
+        height: root.ih;
+        if app.has-icon: Image {
+            source: app.icon;
+            width: parent.s;
+            height: parent.s;
+            x: (parent.width - self.width) / 2;
+            y: (parent.d == 0 ? 19px : root.ih / 2) - self.height / 2;
+            image-fit: contain;
+            animate width, height, y { duration: 300ms; easing: spring(0.3); }
+        }
+        if !app.has-icon: Rectangle {
+            width: parent.s - 4px;
+            height: parent.s - 4px;
+            border-radius: 6px;
+            background: root.accent-soft;
+            animate width, height { duration: 300ms; easing: spring(0.3); }
+        }
+        TouchArea {
+            clicked => { root.app-clicked(i); }
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.apps-hover-i = i + 1;
+                } else if (root.apps-hover-i == i + 1) {
+                    root.apps-hover-i = -1;
+                }
+            }
+        }
+    }
+
+    // tooltip under the bump
+    Rectangle {
+        x: bump.cx - self.width / 2;
+        y: root.top + 47px;
+        width: root.tip-w;
+        height: 22px;
+        border-radius: 11px;
+        background: root.island-bottom;
+        opacity: root.apps-hover-i >= 0 ? 1 : 0;
+        animate opacity { duration: 140ms; }
+        tip-label := Text {
+            text: root.tip-text;
+            color: root.text-c;
+            font-size: 12px;
+            font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
-        status-ta := TouchArea {
+    }
+
+    // ================= the pill =================
+    pill := Rectangle {
+        width: root.pill-w-t;
+        height: root.pill-h-t;
+        x: (root.width - self.width) / 2;
+        y: root.top;
+        border-radius: root.pill-r-t;
+        clip: true;
+        animate width { duration: 420ms; easing: spring(0.22); }
+        animate height { duration: 440ms; easing: spring(0.18); }
+        animate border-radius { duration: 300ms; easing: ease-out-quart; }
+
+        // island look when closed
+        Rectangle {
+            background: @linear-gradient(180deg, root.island-top 0%, root.island-bottom 100%);
+        }
+        // panel look when open: tint at the top, near black below, glow from the artwork
+        Rectangle {
+            opacity: root.pill-open ? 1 : 0;
+            animate opacity { duration: 220ms; }
+            background: @linear-gradient(180deg, root.island-top 0%, #120c11 70%, #070507 100%);
+            Rectangle {
+                x: parent.width * 0.35;
+                y: parent.height * 0.25;
+                width: parent.width * 0.9;
+                height: parent.height * 1.1;
+                background: @radial-gradient(circle, root.glow 0%, transparent 70%);
+                opacity: root.has-media ? 0.9 : 0;
+            }
+        }
+
+        pill-ta := TouchArea {
+            clicked => {
+                if (root.quit-armed) {
+                    root.quit();
+                } else if (!root.pill-open) {
+                    root.pill-open = true;
+                }
+            }
             pointer-event(e) => {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
                     root.quit-armed = !root.quit-armed;
                 }
             }
-            clicked => {
-                if (root.quit-armed) {
-                    root.quit();
-                }
-            }
         }
-        Timer {
-            interval: 4s;
-            running: root.quit-armed;
-            triggered => { root.quit-armed = false; }
-        }
-    }
 
-    // ---- the pill ----
-    Rectangle {
-        x: root.pill-open ? root.pill-open-x : root.pill-x;
-        y: root.bar-y;
-        width: root.pill-open ? root.pill-open-w : root.pill-w;
-        height: root.pill-open ? root.pill-open-h : root.bar-h;
-        border-radius: root.pill-open ? 28px : root.bar-h / 2;
-        background: #0c0d12f4;
-        border-width: 1px;
-        border-color: #ffffff18;
-        clip: true;
-        animate x, width, height, border-radius { duration: 240ms; easing: ease-out; }
-
-        pill-touch := TouchArea { }
-
-        // collapsed content
+        // ---- closed content ----
         Rectangle {
             opacity: root.pill-open ? 0 : 1;
-            animate opacity { duration: 120ms; }
-            if root.has-media: Rectangle {
-                if root.has-artwork: Image {
-                    x: 6px;
-                    y: 6px;
-                    width: 24px;
-                    height: 24px;
-                    source: root.artwork;
-                    image-fit: cover;
+            animate opacity { duration: 80ms; }
+            pill-idle := HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 14px;
+                spacing: 10px;
+                alignment: start;
+                height: root.ph;
+                if root.quit-armed: Text {
+                    text: "   Quit Orion?  Click to confirm";
+                    color: #ff8f9a;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
                 }
-                if !root.has-artwork: Rectangle {
-                    x: 6px;
-                    y: 6px;
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 7px;
-                    background: root.accent;
+                if !root.quit-armed: Rectangle {
+                    width: 26px;
+                    Rectangle {
+                        y: (parent.height - 26px) / 2;
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 8px;
+                        background: root.accent-soft;
+                        clip: true;
+                        if root.has-media && root.has-artwork: Image {
+                            width: 26px;
+                            height: 26px;
+                            source: root.artwork;
+                            image-fit: cover;
+                        }
+                        if !(root.has-media && root.has-artwork): Glyph {
+                            x: 6px;
+                            y: 6px;
+                            width: 14px;
+                            height: 14px;
+                            tint: root.accent;
+                            // music note
+                            commands: "M 6 2 L 14 0.5 L 14 11 A 2.4 2.4 0 1 1 12.4 8.8 L 12.4 3.4 L 7.6 4.3 L 7.6 12.5 A 2.4 2.4 0 1 1 6 10.3 Z";
+                        }
+                    }
                 }
-                Text {
-                    x: 38px;
-                    width: root.pill-w - 50px;
-                    height: root.bar-h;
-                    text: root.media-title;
-                    color: #f2f3f7;
-                    font-size: 12px;
+                if !root.quit-armed: Text {
+                    text: root.has-media ? root.media-title : "Nothing playing";
+                    color: root.has-media ? root.text-c : root.muted-c;
+                    font-size: 12.5px;
+                    font-weight: 700;
                     vertical-alignment: center;
                     overflow: elide;
+                    max-width: 210px;
                 }
-            }
-            if !root.has-media: Text {
-                width: root.pill-w;
-                height: root.bar-h;
-                text: root.clock;
-                color: #f2f3f7;
-                font-size: 14px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                if !root.quit-armed && root.has-media: Rectangle {
+                    width: 18px;
+                    // little equaliser, moving while playing
+                    for k in 5: Rectangle {
+                        property <float> phase: root.playing ? sin(animation-tick() / 560ms * 360deg + k * 71deg) : -1;
+                        x: k * 3.6px;
+                        width: 2px;
+                        height: 2px + (self.phase + 1) * (k == 0 || k == 4 ? 1.5px : 3.5px);
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 1px;
+                        background: root.accent;
+                    }
+                }
             }
         }
 
-        // expanded content
+        // ---- open content ----
         Rectangle {
             opacity: root.pill-open ? 1 : 0;
-            animate opacity { duration: 160ms; }
+            visible: root.pill-open;
+            animate opacity { delay: 110ms; duration: 200ms; }
+
+            // header: greeting + date, time on the right (it left the status island)
+            head-ta := TouchArea {
+                x: 0;
+                y: 0;
+                height: 58px;
+                clicked => { root.pill-open = false; }
+            }
+            Text {
+                x: 20px;
+                y: 14px;
+                text: root.greeting;
+                color: root.text-c;
+                font-size: 16px;
+                font-weight: 700;
+            }
+            Text {
+                x: 20px;
+                y: 36px;
+                text: root.date-long;
+                color: root.muted-c;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            Text {
+                x: parent.width - self.width - 20px;
+                y: 12px;
+                text: root.time-text;
+                color: root.text-c;
+                font-size: 26px;
+                font-weight: 700;
+            }
+
+            // media card
             Rectangle {
                 visible: root.has-media;
-                if root.has-artwork: Image {
-                    x: 16px;
-                    y: 20px;
-                    width: 78px;
-                    height: 78px;
-                    source: root.artwork;
-                    image-fit: cover;
-                }
-                if !root.has-artwork: Rectangle {
-                    x: 16px;
-                    y: 20px;
-                    width: 78px;
-                    height: 78px;
+                x: 12px;
+                y: 66px;
+                width: parent.width - 24px;
+                height: 92px;
+                border-radius: 18px;
+                background: #ffffff10;
+                Rectangle {
+                    x: 12px;
+                    y: 14px;
+                    width: 64px;
+                    height: 64px;
                     border-radius: 14px;
-                    background: root.accent;
+                    background: root.accent-soft;
+                    clip: true;
+                    if root.has-artwork: Image {
+                        width: 64px;
+                        height: 64px;
+                        source: root.artwork;
+                        image-fit: cover;
+                    }
                 }
                 Text {
-                    x: 108px;
-                    y: 18px;
-                    width: root.pill-open-w - 124px;
+                    x: 88px;
+                    y: 16px;
+                    width: parent.width - 88px - 108px;
                     text: root.media-title;
-                    color: #f2f3f7;
-                    font-size: 15px;
+                    color: root.text-c;
+                    font-size: 14px;
                     font-weight: 700;
                     overflow: elide;
                 }
                 Text {
-                    x: 108px;
-                    y: 40px;
-                    width: root.pill-open-w - 124px;
+                    x: 88px;
+                    y: 36px;
+                    width: parent.width - 88px - 108px;
                     text: root.media-artist;
-                    color: #9aa0ae;
+                    color: root.muted-c;
                     font-size: 12px;
+                    font-weight: 600;
                     overflow: elide;
                 }
-                // progress
+                Text {
+                    x: 88px;
+                    y: 58px;
+                    text: root.media-elapsed;
+                    color: root.muted-c;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
                 Rectangle {
-                    x: 108px;
-                    y: 66px;
-                    width: root.pill-open-w - 124px;
+                    x: 88px + 46px;
+                    y: 65px;
+                    width: parent.width - 88px - 46px - 108px;
                     height: 4px;
                     border-radius: 2px;
-                    background: #ffffff22;
+                    background: #ffffff24;
                     Rectangle {
+                        x: 0;
                         width: parent.width * clamp(root.progress, 0, 1);
                         height: parent.height;
                         border-radius: 2px;
-                        background: root.accent;
+                        background: root.text-c;
                     }
                 }
                 // controls
-                prev-btn := Rectangle {
-                    x: 108px + 40px;
-                    y: 78px;
-                    width: 32px;
-                    height: 28px;
+                Rectangle {
+                    x: parent.width - 104px;
+                    y: (parent.height - 32px) / 2;
+                    width: 30px;
+                    height: 32px;
+                    border-radius: 10px;
+                    background: prev-ta.has-hover ? #ffffff1a : transparent;
                     Glyph {
-                        x: 8px;
-                        y: 6px;
-                        width: 16px;
-                        height: 16px;
-                        commands: "M 2 2 L 4.5 2 L 4.5 14 L 2 14 Z M 14 2 L 5.5 8 L 14 14 Z";
+                        x: 7px;
+                        y: 8px;
+                        commands: "M 1.5 2 L 3.6 2 L 3.6 14 L 1.5 14 Z M 15 2 L 15 14 L 9.2 8 Z M 9.6 2 L 9.6 14 L 3.8 8 Z";
+                        tint: root.text-c;
                     }
                     prev-ta := TouchArea { clicked => { root.previous(); } }
                 }
-                play-btn := Rectangle {
-                    x: 108px + 84px;
-                    y: 74px;
+                Rectangle {
+                    x: parent.width - 72px;
+                    y: (parent.height - 36px) / 2;
                     width: 36px;
                     height: 36px;
                     border-radius: 18px;
-                    background: play-ta.has-hover ? #ffffff30 : #ffffff1c;
+                    background: play-ta.has-hover ? #ffffff26 : #ffffff14;
                     if !root.playing: Glyph {
-                        x: 10px;
+                        x: 11px;
                         y: 10px;
-                        width: 16px;
-                        height: 16px;
-                        commands: "M 4 2 L 14 8 L 4 14 Z";
+                        commands: "M 3 1.5 L 14 8 L 3 14.5 Z";
+                        tint: root.text-c;
                     }
                     if root.playing: Glyph {
                         x: 10px;
                         y: 10px;
-                        width: 16px;
-                        height: 16px;
-                        commands: "M 3 2 L 7 2 L 7 14 L 3 14 Z M 9 2 L 13 2 L 13 14 L 9 14 Z";
+                        commands: "M 3 2 L 6.5 2 L 6.5 14 L 3 14 Z M 9.5 2 L 13 2 L 13 14 L 9.5 14 Z";
+                        tint: root.text-c;
                     }
                     play-ta := TouchArea { clicked => { root.play-pause(); } }
                 }
-                next-btn := Rectangle {
-                    x: 108px + 132px;
-                    y: 78px;
-                    width: 32px;
-                    height: 28px;
+                Rectangle {
+                    x: parent.width - 34px;
+                    y: (parent.height - 32px) / 2;
+                    width: 30px;
+                    height: 32px;
+                    border-radius: 10px;
+                    background: next-ta.has-hover ? #ffffff1a : transparent;
                     Glyph {
-                        x: 8px;
-                        y: 6px;
-                        width: 16px;
-                        height: 16px;
-                        commands: "M 11.5 2 L 14 2 L 14 14 L 11.5 14 Z M 2 2 L 10.5 8 L 2 14 Z";
+                        x: 7px;
+                        y: 8px;
+                        commands: "M 12.4 2 L 14.5 2 L 14.5 14 L 12.4 14 Z M 1 2 L 1 14 L 6.8 8 Z M 6.4 2 L 6.4 14 L 12.2 8 Z";
+                        tint: root.text-c;
                     }
                     next-ta := TouchArea { clicked => { root.next(); } }
-                }
-            }
-            Rectangle {
-                visible: !root.has-media;
-                Text {
-                    y: 24px;
-                    width: root.pill-open-w;
-                    text: root.clock;
-                    color: #f2f3f7;
-                    font-size: 34px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    y: 74px;
-                    width: root.pill-open-w;
-                    text: "Nothing playing";
-                    color: #9aa0ae;
-                    font-size: 12px;
-                    horizontal-alignment: center;
                 }
             }
         }

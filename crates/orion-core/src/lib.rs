@@ -3,3 +3,4 @@
 pub mod config;
 pub mod layout;
 pub mod pill;
+pub mod theme;

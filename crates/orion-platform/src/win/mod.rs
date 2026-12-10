@@ -7,6 +7,7 @@ pub mod monitors;
 pub mod overlay;
 pub mod power;
 pub mod shell;
+pub mod sysinfo;
 pub mod taskbar;
 pub mod wallpaper;
 

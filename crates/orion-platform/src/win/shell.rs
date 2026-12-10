@@ -14,6 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_APPBAR: u32 = WM_APP + 1;
 
 /// Events set by the window procedure, drained by the UI thread.
+/// FULLSCREEN_APP is informational only: the shell also raises it for our own
+/// overlay, so game mode must not trust it.
 pub static TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
 pub static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 pub static FULLSCREEN_APP: AtomicBool = AtomicBool::new(false);
@@ -21,7 +23,10 @@ static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => DISPLAY_CHANGED.store(true, Ordering::SeqCst),
+        // Not WM_SETTINGCHANGE: our own ABM_SETPOS changes the work area,
+        // which broadcasts WM_SETTINGCHANGE; reacting to it looped forever
+        // and made the desktop flash.
+        WM_DISPLAYCHANGE | WM_DPICHANGED => DISPLAY_CHANGED.store(true, Ordering::SeqCst),
         WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => FULLSCREEN_APP.store(l.0 != 0, Ordering::SeqCst),
         m if m != 0 && m == TASKBAR_CREATED_MSG.load(Ordering::SeqCst) => TASKBAR_CREATED.store(true, Ordering::SeqCst),
         _ => {}
@@ -32,6 +37,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 pub struct AppBar {
     h: HWND,
     registered: bool,
+    last: Option<(i32, i32, i32, i32)>,
 }
 
 impl AppBar {
@@ -51,7 +57,9 @@ impl AppBar {
             let tb = wide("TaskbarCreated");
             TASKBAR_CREATED_MSG.store(RegisterWindowMessageW(PCWSTR(tb.as_ptr())), Ordering::SeqCst);
             let h = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST,
+                // Never shown and never topmost: it only owns the reservation,
+                // so it cannot fight the islands or the taskbar for z-order.
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 PCWSTR(class.as_ptr()),
                 PCWSTR(class.as_ptr()),
                 WS_POPUP,
@@ -65,8 +73,7 @@ impl AppBar {
                 None,
             )
             .ok()?;
-            let _ = SetLayeredWindowAttributes(h, Default::default(), 0, LWA_ALPHA);
-            Some(Self { h, registered: false })
+            Some(Self { h, registered: false, last: None })
         }
     }
 
@@ -77,6 +84,11 @@ impl AppBar {
     /// Reserve `height_px` at the top of the monitor whose top-left is (x, y)
     /// and which is `width_px` wide. Call again after display changes.
     pub fn reserve_top(&mut self, x: i32, y: i32, width_px: i32, height_px: i32) {
+        // Re-sending the same position makes Explorer re-layout every window
+        // (visible flashing), so only talk to the shell when something changed.
+        if self.registered && self.last == Some((x, y, width_px, height_px)) {
+            return;
+        }
         unsafe {
             let mut abd = APPBARDATA {
                 cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -96,8 +108,7 @@ impl AppBar {
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
             abd.rc.bottom = abd.rc.top + height_px;
             SHAppBarMessage(ABM_SETPOS, &mut abd);
-            let r = abd.rc;
-            let _ = SetWindowPos(self.h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            self.last = Some((x, y, width_px, height_px));
         }
     }
 
@@ -106,6 +117,7 @@ impl AppBar {
             let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: self.h, ..Default::default() };
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
             self.registered = false;
+            self.last = None;
         }
     }
 }
