@@ -38,6 +38,13 @@ fn main() {
         log("manual restore done");
         return;
     }
+    // One guard at a time: a second one would restore the taskbar under the
+    // running Orion's feet.
+    #[cfg(windows)]
+    if !orion_platform::win::single_instance("Local\\OrionGuard") {
+        log("guard already running");
+        return;
+    }
     // A previous run may have died with the guard: always start from a clean desktop.
     restore();
 
@@ -45,7 +52,7 @@ fn main() {
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         log(&format!("starting {}", exe.display()));
-        let status = Command::new(&exe).args(&args).status();
+        let status = Command::new(&exe).args(&args).env("ORION_GUARDED", "1").status();
         restore();
         match status {
             Ok(s) if s.success() => {

@@ -52,14 +52,22 @@ pub fn hsl(h: f32, s: f32, l: f32, a: u8) -> Rgba {
 }
 
 impl Theme {
+    /// Theme from the wallpaper's main colour: islands are a dark version of
+    /// that colour, accents a light one.
     pub fn from_accent(r: u8, g: u8, b: u8) -> Self {
-        let (h, s, _) = rgb_to_hsl(r, g, b);
-        // Grey wallpapers get a neutral bar instead of a random tint.
-        let k = (s / 0.25).clamp(0.0, 1.0);
+        let (h, s, l) = rgb_to_hsl(r, g, b);
+        // Grey (or near-white / near-black) wallpapers get a neutral bar
+        // instead of a random tint.
+        let chroma = s * (1.0 - (2.0 * l - 1.0).abs());
+        let k = (s / 0.25).clamp(0.0, 1.0) * (chroma / 0.04).clamp(0.0, 1.0);
+        // Vivid wallpapers get slightly more colourful islands.
+        let si = 0.37 + 0.10 * ((s - 0.5) / 0.5).clamp(0.0, 1.0);
+        // Neutral bars still need a visible accent: soft blue.
+        let (ah, ak) = if k < 0.2 { (218.0, 1.0) } else { (h, k.max(0.4)) };
         Theme {
-            island_top: hsl(h, 0.37 * k, 0.15, 247),
-            island_bottom: hsl(h, 0.37 * k, 0.12, 247),
-            accent: hsl(h, 0.59 * k.max(0.4), 0.75, 255),
+            island_top: hsl(h, si * k, 0.15, 247),
+            island_bottom: hsl(h, si * k, 0.12, 247),
+            accent: hsl(ah, 0.59 * ak, 0.75, 255),
             accent_soft: hsl(h, 0.46 * k, 0.24, 255),
             text: hsl(h, 0.30 * k, 0.96, 255),
             muted: hsl(h, 0.14 * k, 0.68, 255),
@@ -84,6 +92,21 @@ mod tests {
         let (h, s, l) = rgb_to_hsl(229, 155, 216);
         let (r, g, b, _) = hsl(h, s, l, 255);
         assert!((r as i32 - 229).abs() <= 1 && (g as i32 - 155).abs() <= 1 && (b as i32 - 216).abs() <= 1);
+    }
+
+    #[test]
+    fn pale_pink_wallpaper_gives_dark_pink() {
+        // Main colour of a near-white pastel pink wallpaper.
+        let t = Theme::from_accent(245, 230, 239);
+        let (r, g, b, _) = t.island_top;
+        assert!(r > g + 15 && b > g + 10, "{r} {g} {b}");
+    }
+
+    #[test]
+    fn blue_wallpaper_gives_dark_blue() {
+        let t = Theme::from_accent(40, 90, 200);
+        let (r, g, b, _) = t.island_top;
+        assert!(b > r + 15 && b > g, "{r} {g} {b}");
     }
 
     #[test]

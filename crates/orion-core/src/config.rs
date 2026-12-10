@@ -4,11 +4,18 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    /// File format version. Older files are migrated on load.
+    pub version: u32,
     pub shell: ShellConfig,
     pub apps: AppsConfig,
     pub game_mode: GameModeConfig,
     pub appearance: AppearanceConfig,
+    pub weather: WeatherConfig,
+    pub panel: PanelConfig,
 }
+
+/// Bumped when a default changes in a way old files must pick up.
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -16,8 +23,8 @@ pub struct ShellConfig {
     /// Reserve a strip at the top of every monitor (AppBar) so maximised
     /// windows start below the islands.
     pub reserve_top: bool,
-    /// Hide the Windows taskbar. Off by default: you turn it on once you
-    /// trust the guard process restores it.
+    /// Hide the Windows taskbar while Orion runs (Orion replaces it). The
+    /// guard puts it back after any exit.
     pub hide_taskbar: bool,
 }
 
@@ -45,21 +52,48 @@ pub struct AppearanceConfig {
     pub wallpaper_colors: bool,
     /// Fallback accent as #rrggbb.
     pub accent: String,
+    /// Name in the greeting. Empty: your Windows first name.
+    pub name: String,
+    /// Show the memory island.
+    pub show_memory: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WeatherConfig {
+    /// Town for the weather, e.g. "Paris". Empty: no weather.
+    pub town: String,
+    /// "celsius" or "fahrenheit".
+    pub units: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PanelConfig {
+    /// Do not pop the pill open for new notifications.
+    pub do_not_disturb: bool,
+    /// Timer presets in minutes.
+    pub timer_presets: Vec<u32>,
+    /// Focus session presets in minutes.
+    pub focus_presets: Vec<u32>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: CONFIG_VERSION,
             shell: ShellConfig::default(),
             apps: AppsConfig::default(),
             game_mode: GameModeConfig::default(),
             appearance: AppearanceConfig::default(),
+            weather: WeatherConfig::default(),
+            panel: PanelConfig::default(),
         }
     }
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: false }
+        Self { reserve_top: true, hide_taskbar: true }
     }
 }
 impl Default for AppsConfig {
@@ -82,31 +116,82 @@ impl Default for GameModeConfig {
 }
 impl Default for AppearanceConfig {
     fn default() -> Self {
-        Self { wallpaper_colors: true, accent: "#8ab4ff".into() }
+        Self { wallpaper_colors: true, accent: "#8ab4ff".into(), name: String::new(), show_memory: true }
+    }
+}
+impl Default for WeatherConfig {
+    fn default() -> Self {
+        Self { town: String::new(), units: "celsius".into() }
+    }
+}
+impl Default for PanelConfig {
+    fn default() -> Self {
+        Self { do_not_disturb: false, timer_presets: vec![5, 10, 25, 45], focus_presets: vec![25, 50, 90] }
     }
 }
 
 impl Config {
+    /// Parse and migrate.
     pub fn parse(s: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(s)
+        Self::parse_migrating(s).map(|(c, _)| c)
+    }
+
+    /// Parse; the flag says the file was older and has been migrated.
+    pub fn parse_migrating(s: &str) -> Result<(Self, bool), toml::de::Error> {
+        #[derive(Deserialize)]
+        struct V {
+            version: Option<u32>,
+        }
+        let v: V = toml::from_str(s)?;
+        let mut c: Config = toml::from_str(s)?;
+        c.version = v.version.unwrap_or(0); // files without it predate v3
+        let migrated = c.migrate();
+        Ok((c, migrated))
+    }
+
+    /// Returns true if anything changed.
+    pub fn migrate(&mut self) -> bool {
+        if self.version >= CONFIG_VERSION {
+            return false;
+        }
+        if self.version < 3 {
+            // v3: Orion replaces the taskbar by default.
+            self.shell.hide_taskbar = true;
+        }
+        self.version = CONFIG_VERSION;
+        true
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let s = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, s)?;
+        std::fs::rename(&tmp, path)
     }
 
     /// Load from `path`; a missing file writes the defaults, a broken file
     /// falls back to defaults (and is left untouched so you can fix it).
     pub fn load_or_default(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(s) => Self::parse(&s).unwrap_or_else(|e| {
-                tracing::warn!("config {} is invalid, using defaults: {e}", path.display());
-                Self::default()
-            }),
+            Ok(s) => match Self::parse_migrating(&s) {
+                Ok((c, migrated)) => {
+                    if migrated {
+                        tracing::info!("config migrated to v{CONFIG_VERSION}");
+                        let _ = c.save(path);
+                    }
+                    c
+                }
+                Err(e) => {
+                    tracing::warn!("config {} is invalid, using defaults: {e}", path.display());
+                    Self::default()
+                }
+            },
             Err(_) => {
                 let c = Self::default();
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                if let Ok(s) = toml::to_string_pretty(&c) {
-                    let _ = std::fs::write(path, s);
-                }
+                let _ = c.save(path);
                 c
             }
         }
@@ -148,10 +233,18 @@ mod tests {
 
     #[test]
     fn partial_file_fills_defaults() {
-        let c = Config::parse("[shell]\nhide_taskbar = true\n").unwrap();
-        assert!(c.shell.hide_taskbar);
+        let c = Config::parse("version = 3\n[shell]\nhide_taskbar = false\n").unwrap();
+        assert!(!c.shell.hide_taskbar);
         assert!(c.shell.reserve_top);
         assert!(c.game_mode.enabled);
+        assert!(c.appearance.show_memory);
+    }
+
+    #[test]
+    fn old_files_migrate_to_hidden_taskbar() {
+        let c = Config::parse("[shell]\nhide_taskbar = false\n").unwrap();
+        assert!(c.shell.hide_taskbar);
+        assert_eq!(c.version, CONFIG_VERSION);
     }
 
     #[test]

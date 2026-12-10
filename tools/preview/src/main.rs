@@ -1,9 +1,11 @@
-//! orion-preview <background.png> <out-dir> [font-family]
-//! Renders frames of the bar over a background screenshot.
+//! orion-preview <background.png> <out-dir>
+//! Renders the bar over a background screenshot in a series of scenes
+//! (idle, app hover at both ends, peek, panel, timer, menus) so the look and
+//! the motion can be checked without Windows.
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, Image, LogicalPosition, Model, Rgba8Pixel, SharedPixelBuffer};
-use std::cell::Cell;
+use slint::{ComponentHandle, Image, LogicalPosition, Model, Rgba8Pixel, SharedPixelBuffer, SharedString};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -30,12 +32,17 @@ fn solid(w: u32, h: u32, c: [u8; 4]) -> Image {
     Image::from_rgba8(b)
 }
 
+fn mi(id: &str, label: &str, icon: &str, header: bool, danger: bool, checked: bool) -> MenuItem {
+    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header, danger, checked }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let bg = image::open(&args[1]).unwrap().to_rgba8();
     let out = std::path::PathBuf::from(&args[2]);
+    let only: Option<String> = args.get(3).cloned();
     std::fs::create_dir_all(&out).unwrap();
-    let (w, h) = (bg.width(), 300u32.min(bg.height()));
+    let (w, h) = (bg.width(), 560u32.min(bg.height()));
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let t = Rc::new(Cell::new(Duration::ZERO));
@@ -53,82 +60,207 @@ fn main() {
         .zip(names)
         .map(|(c, n)| AppItem { icon: solid(20, 20, *c), has_icon: true, title: n.into(), running: true, active: n == "Cursor" })
         .collect();
+    let n_apps = apps.len();
     ui.set_apps(slint::ModelRc::new(slint::VecModel::from(apps)));
     ui.set_has_media(true);
     ui.set_media_title("Red Bull Home Ground WATCH PARTY".into());
     ui.set_media_artist("Zikzlol".into());
-    ui.set_media_elapsed("134:32".into());
+    ui.set_media_elapsed("157:32".into());
     ui.set_playing(true);
+    ui.set_sound_live(true);
+    ui.set_sound_level(0.5);
     ui.set_progress(0.4);
     ui.set_has_artwork(true);
     ui.set_artwork(solid(64, 64, [170, 60, 60, 255]));
-    if let Some(f) = args.get(3) {
-        let _ = f; // font is set in the .slint; Inter is used as fallback on Linux
+    ui.set_greeting("Good evening, Chamy".into());
+    ui.set_has_weather(true);
+    ui.set_weather_temp("11°".into());
+    ui.set_weather_sky(2);
+    ui.set_peek_kind(0);
+    ui.set_peek_title("Red Bull Home Ground WATCH PARTY".into());
+    ui.set_peek_body("Zikzlol".into());
+    let notifs = vec![
+        NotifItem {
+            app: "Snipping Tool".into(),
+            title: "Screenshot saved".into(),
+            body: "Screenshot 2026-12-10 224102.png".into(),
+            ago: "now".into(),
+            logo: Image::default(),
+            has_logo: false,
+        },
+        NotifItem {
+            app: "Snipping Tool".into(),
+            title: "Screenshot saved".into(),
+            body: "Screenshot 2026-12-10 224042.png".into(),
+            ago: "1 min".into(),
+            logo: Image::default(),
+            has_logo: false,
+        },
+    ];
+    ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(notifs)));
+    {
+        let u = ui.as_weak();
+        ui.on_menu_request(move |target: SharedString, _i, x, y| {
+            let ui = u.unwrap();
+            let items = match target.as_str() {
+                "pill" => vec![
+                    mi("settings", "Orion settings", "settings", false, false, false),
+                    mi("dnd", "Do not disturb", "moon", false, false, true),
+                    mi("passthrough", "Hide for 8 seconds", "eye-off", false, false, false),
+                    mi("taskbar", "Show Windows taskbar", "taskbar", false, false, false),
+                    mi("quit", "Quit Orion", "power", false, true, false),
+                ],
+                _ => vec![
+                    mi("", "Memory", "chip", true, false, false),
+                    mi("taskmgr", "Open Task Manager", "activity", false, false, false),
+                    mi("hide-memory", "Remove from the bar", "eye-off", false, true, false),
+                ],
+            };
+            ui.set_menu_items(slint::ModelRc::new(slint::VecModel::from(items)));
+            ui.set_menu_x(x - 12.0);
+            ui.set_menu_y((y + 10.0).max(46.0));
+            ui.set_menu_open(true);
+        });
     }
     ui.show().unwrap();
 
-    let mut buf = vec![PremultipliedRgbaColor::default(); (w * h) as usize];
-    let mut frame = 0;
-    let mut snap = |name: &str| {
+    let buf = Rc::new(RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]));
+    let frame = Cell::new(0);
+    let snap = |name: &str| {
         slint::platform::update_timers_and_animations();
         window.request_redraw();
+        let mut b = buf.borrow_mut();
         window.draw_if_needed(|r| {
-            r.render(&mut buf, w as usize);
+            r.render(&mut b, w as usize);
         });
+        let f = frame.get();
+        frame.set(f + 1);
+        if let Some(o) = &only {
+            if !name.starts_with(o.as_str()) {
+                return;
+            }
+        }
         let mut img = image::RgbaImage::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                let s = buf[(y * w + x) as usize];
-                let b = bg.get_pixel(x, y);
+                let s = b[(y * w + x) as usize];
+                let p = bg.get_pixel(x, y);
                 let a = s.alpha as u32;
                 let mix = |src: u8, dst: u8| (src as u32 + dst as u32 * (255 - a) / 255).min(255) as u8;
-                img.put_pixel(x, y, image::Rgba([mix(s.red, b[0]), mix(s.green, b[1]), mix(s.blue, b[2]), 255]));
+                img.put_pixel(x, y, image::Rgba([mix(s.red, p[0]), mix(s.green, p[1]), mix(s.blue, p[2]), 255]));
             }
         }
-        // draw the hit-rect outlines in a separate debug image
-        img.save(out.join(format!("{frame:02}-{name}.png"))).unwrap();
-        frame += 1;
+        img.save(out.join(format!("{f:03}-{name}.png"))).unwrap();
     };
     let advance = |ms: u64| {
         t.set(t.get() + Duration::from_millis(ms));
         slint::platform::update_timers_and_animations();
     };
+    let at = |x: f32, y: f32| LogicalPosition::new(x, y);
+    let move_to = |p: LogicalPosition| ui.window().dispatch_event(WindowEvent::PointerMoved { position: p });
+    let click = |p: LogicalPosition, b: PointerEventButton| {
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: p });
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position: p, button: b });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position: p, button: b });
+    };
+    let leave = || ui.window().dispatch_event(WindowEvent::PointerExited);
 
     advance(1000);
     snap("idle");
     let hits = ui.get_hit_rects();
     for r in hits.iter() {
-        println!("hit x={:.0} w={:.0} h={:.0}", r.x, r.w, r.h);
+        println!("hit x={:.0} y={:.0} w={:.0} h={:.0}", r.x, r.y, r.w, r.h);
+    }
+    let apps_x = hits.row_data(3).unwrap().x;
+    let cell = |i: usize| at(apps_x + 8.0 + i as f32 * 28.0 + 14.0, 8.0 + 15.0);
+
+    ui.set_sound_live(false);
+    advance(300);
+    snap("idle-silent");
+    ui.set_sound_live(true);
+
+    // app hover at the left end (Start), a middle app, and the right end
+    for (tag, i) in [("start", 0usize), ("mid", 5), ("last", n_apps)] {
+        move_to(cell(i));
+        for k in 0..16 {
+            advance(20);
+            if k % 5 == 4 || k == 15 {
+                snap(&format!("hover-{tag}-{k}"));
+            }
+        }
+        leave();
+        advance(500);
     }
 
-    // hover an app (5th app cell)
-    let apps_x = hits.row_data(3).unwrap().x;
-    let pos = LogicalPosition::new(apps_x + 8.0 + 6.0 * 28.0 + 14.0, 8.0 + 15.0);
-    ui.window().dispatch_event(WindowEvent::PointerMoved { position: pos });
-    for k in 0..24 {
-        advance(16);
-        snap(&format!("apphover-{k}"));
+    // pill hover: peek after a short rest
+    let p = hits.row_data(2).unwrap();
+    let pill_c = at(p.x + p.w / 2.0, 22.0);
+    move_to(pill_c);
+    for k in 0..20 {
+        advance(25);
+        if k % 4 == 3 {
+            snap(&format!("peek-{k}"));
+        }
     }
-    ui.window().dispatch_event(WindowEvent::PointerExited);
+    leave();
     advance(600);
 
-    // click the pill: morph into the panel
-    let p = hits.row_data(2).unwrap();
-    let pos = LogicalPosition::new(p.x + p.w / 2.0, 20.0);
-    ui.window().dispatch_event(WindowEvent::PointerMoved { position: pos });
+    // a notification arrives: peek without hover
+    ui.set_peek_kind(1);
+    ui.set_peek_title("Screenshot saved".into());
+    ui.set_peek_body("Snipping Tool · Screenshot 2026-12-10 224102.png".into());
+    ui.set_notif_peek(true);
     advance(500);
-    snap("pillhover");
-    ui.window().dispatch_event(WindowEvent::PointerPressed { position: pos, button: PointerEventButton::Left });
-    ui.window().dispatch_event(WindowEvent::PointerReleased { position: pos, button: PointerEventButton::Left });
-    for _ in 0..45 {
-        advance(16);
-        snap("open");
+    snap("notifpeek");
+    ui.set_notif_peek(false);
+    ui.set_peek_kind(0);
+    advance(600);
+
+    // open the panel
+    ui.set_focus_active(true);
+    ui.set_focus_until("14:30".into());
+    ui.set_focus_frac(0.15);
+    click(pill_c, PointerEventButton::Left);
+    for k in 0..24 {
+        advance(20);
+        if k % 4 == 3 || k == 23 {
+            snap(&format!("open-{k}"));
+        }
     }
-    // leave: closes after 700 ms
-    ui.window().dispatch_event(WindowEvent::PointerExited);
-    advance(700);
-    for _ in 0..45 {
-        advance(16);
-        snap("close");
+    println!("panel h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    // timer view
+    ui.set_timer_active(true);
+    ui.set_timer_text("24:52".into());
+    ui.set_timer_frac(0.35);
+    ui.set_panel_view(1);
+    advance(400);
+    snap("open-timer");
+    ui.set_panel_view(0);
+    advance(200);
+    snap("open-tiles-timer");
+    // right-click on the panel: pill menu over it
+    let p2 = ui.get_hit_rects().row_data(2).unwrap();
+    click(at(p2.x + 120.0, 30.0), PointerEventButton::Right);
+    advance(200);
+    snap("menu-pill");
+    // leave everything: menu closes, then the panel
+    leave();
+    advance(3500);
+    for k in 0..20 {
+        advance(25);
+        if k % 5 == 4 {
+            snap(&format!("close-{k}"));
+        }
     }
+    // memory island menu
+    let m = ui.get_hit_rects().row_data(0).unwrap();
+    click(at(m.x + 30.0, 20.0), PointerEventButton::Right);
+    advance(200);
+    snap("menu-memory");
+    ui.invoke_close_menu();
+    // no media at all
+    ui.set_has_media(false);
+    ui.set_timer_active(false);
+    advance(600);
+    snap("idle-nomedia");
 }

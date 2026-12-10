@@ -1,15 +1,19 @@
 //! Win32 / WinRT code. Every function here is plain and synchronous; threads
 //! and UI wiring live in the app crate.
 pub mod apps;
+pub mod audio;
 pub mod game;
 pub mod media;
 pub mod monitors;
+pub mod notify;
 pub mod overlay;
 pub mod power;
 pub mod shell;
 pub mod sysinfo;
 pub mod taskbar;
+pub mod user;
 pub mod wallpaper;
+pub mod weather;
 
 use windows::Win32::Foundation::HWND;
 
@@ -32,5 +36,21 @@ pub fn init_dpi_awareness() {
     // Fails harmlessly if already set (e.g. by the manifest or winit).
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// True if no other process holds `name` (e.g. "Local\\OrionShell"). The
+/// mutex is kept for the life of the process.
+pub fn single_instance(name: &str) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    let n = wide(name);
+    unsafe {
+        match CreateMutexW(None, false, PCWSTR(n.as_ptr())) {
+            // The handle is never closed, so the mutex lives as long as we do.
+            Ok(_h) => GetLastError() != ERROR_ALREADY_EXISTS,
+            Err(_) => true,
+        }
     }
 }

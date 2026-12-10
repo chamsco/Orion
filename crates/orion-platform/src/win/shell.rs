@@ -19,6 +19,8 @@ const WM_APPBAR: u32 = WM_APP + 1;
 pub static TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
 pub static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 pub static FULLSCREEN_APP: AtomicBool = AtomicBool::new(false);
+/// The desktop wallpaper changed (WM_SETTINGCHANGE with SPI_SETDESKWALLPAPER).
+pub static WALLPAPER_CHANGED: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -27,6 +29,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         // which broadcasts WM_SETTINGCHANGE; reacting to it looped forever
         // and made the desktop flash.
         WM_DISPLAYCHANGE | WM_DPICHANGED => DISPLAY_CHANGED.store(true, Ordering::SeqCst),
+        // Only the wallpaper flavour of WM_SETTINGCHANGE, which our own
+        // work-area changes never send.
+        WM_SETTINGCHANGE if w.0 as u32 == SPI_SETDESKWALLPAPER.0 => WALLPAPER_CHANGED.store(true, Ordering::SeqCst),
         WM_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => FULLSCREEN_APP.store(l.0 != 0, Ordering::SeqCst),
         m if m != 0 && m == TASKBAR_CREATED_MSG.load(Ordering::SeqCst) => TASKBAR_CREATED.store(true, Ordering::SeqCst),
         _ => {}

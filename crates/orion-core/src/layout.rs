@@ -10,12 +10,17 @@ pub const ISLAND_H: f32 = 30.0;
 pub const PILL_H: f32 = 36.0;
 /// Strip reserved with the AppBar so maximised windows start below the bar.
 pub const RESERVE_H: f32 = 46.0;
-/// Height of the overlay window. Deliberately NOT the whole monitor: a
-/// topmost window covering a monitor is treated by Windows as a fullscreen
-/// app, which upsets the taskbar (auto-hide flicker) and game detection.
-pub const OVERLAY_H: f32 = 300.0;
+/// Height of the overlay window (logical px), enough for the open panel.
+/// Deliberately NOT the whole monitor: a topmost window covering a monitor is
+/// treated by Windows as a fullscreen app, which upsets the taskbar and game
+/// detection. Small screens get less.
+pub const OVERLAY_H: f32 = 720.0;
+
+pub fn overlay_height(monitor_h_logical: f32) -> f32 {
+    OVERLAY_H.min(monitor_h_logical - 80.0).max(300.0)
+}
 /// Longest island animation; the region shrinks only after this.
-pub const ANIM: Duration = Duration::from_millis(650);
+pub const ANIM: Duration = Duration::from_millis(520);
 /// Extra room while animating, for spring overshoot.
 const ANIM_PAD: f32 = 14.0;
 /// Always-on padding so anti-aliased edges are not cut off by the region.
