@@ -9,6 +9,7 @@ pub mod monitors;
 pub mod notify;
 pub mod overlay;
 pub mod power;
+pub mod procmem;
 pub mod qs;
 pub mod shell;
 pub mod stash;

@@ -8,11 +8,12 @@
 // Slint owns the geometry and exports each shape's *target* rectangle
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
-import { HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
+import { MemApp, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, StashItem, TodoItem, CalDay } from "home.slint";
 import { SettingsWindow, QuickLinkItem } from "settings.slint";
+export { MemApp } from "parts.slint";
 export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, SettingsWindow, QuickLinkItem }
 
 export component BarWindow inherits Window {
@@ -60,6 +61,10 @@ export component BarWindow inherits Window {
     in property <string> mem-pct-text: "88%";
     in property <string> mem-used-text: "27.3 GB";
     in property <float> mem-frac: 0.88;
+    in property <string> mem-total-text: "of 32 GB in use";
+    in property <[MemApp]> mem-top;
+    // 0 closed, 1 peek (rest the pointer), 2 open (click)
+    in-out property <int> mem-card: 0;
     in property <bool> has-media;
     in property <string> media-title;
     in property <string> media-artist;
@@ -288,7 +293,12 @@ export component BarWindow inherits Window {
         { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.tip-shown ? root.tip-w : 0px, h: 24px, r: 12px },
         { x: root.menu-x, y: root.menu-y, w: root.menu-open ? root.menu-w : 0px, h: root.menu-h, r: 14px },
         { x: root.wins-x-t, y: root.wins-y-t - 12px, w: root.wins-open && root.wins-n > 0 ? root.wins-w-t : 0px, h: root.wins-h-t + 12px, r: 20px },
+        { x: root.mem-x-t, y: root.top + root.ih - 2px, w: root.mem-card > 0 && root.mem-shown ? root.mem-card-w : 0px, h: root.mem-card-h-t + 12px, r: 20px },
     ];
+    // memory card under the memory island
+    property <length> mem-card-w: 300px;
+    property <length> mem-peek-h: 78px;
+    property <length> mem-card-h-t: root.mem-card == 2 ? mem-col.preferred-height : root.mem-peek-h;
 
     // Outline of the bridge between an island (x ax, width aw, top it, height 30)
     // and a panel below it (x px, top py, width pw, corner 20). Absolute px.
@@ -457,6 +467,18 @@ export component BarWindow inherits Window {
         running: root.wins-open && !wins-ta.has-hover && root.apps-hover-i != root.peek-app + 1;
         triggered => { root.hide-wins(); }
     }
+    // Memory card: a peek after a short rest, the full card on click; closes
+    // once the pointer has left both the island and the card.
+    Timer {
+        interval: 260ms;
+        running: root.peek-on-hover && root.mem-card == 0 && mem-ta.has-hover && !root.menu-open && !root.qs-open;
+        triggered => { root.mem-card = 1; }
+    }
+    Timer {
+        interval: 450ms;
+        running: root.mem-card > 0 && !mem-ta.has-hover && !mem-card-ta.has-hover;
+        triggered => { root.mem-card = 0; }
+    }
     // Live previews only once the peek has settled (they cannot animate).
     Timer {
         interval: 280ms;
@@ -510,6 +532,20 @@ export component BarWindow inherits Window {
         root.menu-entered = false;
     }
 
+    // bridge from the memory island into its card (under the island, so the
+    // island hides the bridge's closing edge)
+    Path {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: root.join-path(mem.x / 1px, mem.width / 1px, root.top / 1px, mem-panel.x / 1px, mem-panel.y / 1px, mem-panel.width / 1px, mem-panel.height / 1px);
+        fill: root.island-bottom;
+        opacity: mem-panel.opacity;
+        visible: mem-panel.opacity > 0.01;
+    }
     // ================= memory island =================
     mem := Island {
         c-top: root.island-top;
@@ -571,9 +607,11 @@ export component BarWindow inherits Window {
                 }
             }
         }
-        TouchArea {
+        mem-ta := TouchArea {
+            clicked => { root.mem-card = root.mem-card == 2 ? 0 : 2; }
             pointer-event(e) => {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    root.mem-card = 0;
                     root.menu-request("memory", -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
@@ -757,6 +795,143 @@ export component BarWindow inherits Window {
                 }
                 header-clicked => {
                     root.qs-action("account");
+                }
+            }
+        }
+    }
+
+    // ================= memory card (joined to the memory island) =================
+    mem-panel := Rectangle {
+        property <bool> shown: root.mem-card > 0 && root.mem-shown;
+        x: mem.x;
+        y: root.top + root.ih + 10px;
+        width: root.mem-card-w;
+        height: self.shown ? root.mem-card-h-t : 0px;
+        opacity: self.shown ? 1 : 0;
+        border-radius: 20px;
+        clip: true;
+        background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%);
+        animate height { duration: 320ms; easing: spring(0.3); }
+        animate opacity { duration: 120ms; }
+        mem-card-ta := TouchArea {
+            clicked => { root.mem-card = 2; }
+        }
+        mem-col := VerticalLayout {
+            padding: 16px;
+            padding-top: 14px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.mem-pct-text;
+                    color: root.text-c;
+                    font-size: 24px;
+                    font-weight: 800;
+                    vertical-alignment: bottom;
+                }
+                Text {
+                    text: root.mem-used-text + " " + root.mem-total-text;
+                    color: root.muted-c;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: bottom;
+                    height: 26px;
+                }
+            }
+            // the same blocks as the island icon, one per tenth
+            HorizontalLayout {
+                spacing: 4px;
+                height: 8px;
+                for b in 10: Rectangle {
+                    border-radius: 2px;
+                    background: (b + 0.5) / 10 <= root.mem-frac ? (root.mem-frac > 0.9 ? #ff7a7a : root.accent) : #ffffff1c;
+                    animate background { duration: 300ms; }
+                }
+            }
+            if root.mem-card == 2: Rectangle { height: 4px; }
+            if root.mem-card == 2: Text {
+                text: "Using the most";
+                color: root.muted-c;
+                font-size: 11.5px;
+                font-weight: 700;
+            }
+            if root.mem-card == 2 && root.mem-top.length == 0: Text {
+                text: "Looking…";
+                color: root.muted-c;
+                font-size: 12px;
+            }
+            for a in (root.mem-card == 2 ? root.mem-top : []): Rectangle {
+                height: 30px;
+                if a.has-icon: Image {
+                    x: 0;
+                    width: 18px;
+                    height: 18px;
+                    source: a.icon;
+                    image-fit: contain;
+                }
+                if !a.has-icon: Rectangle {
+                    x: 0;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: root.accent-soft;
+                }
+                Text {
+                    x: 28px;
+                    y: 2px;
+                    width: parent.width - 100px;
+                    text: a.name;
+                    color: root.text-c;
+                    font-size: 12.5px;
+                    font-weight: 650;
+                    overflow: elide;
+                    height: 16px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: parent.width - self.width;
+                    y: 2px;
+                    height: 16px;
+                    text: a.size;
+                    color: root.muted-c;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    x: 28px;
+                    y: 22px;
+                    width: parent.width - 28px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: #ffffff12;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(a.frac, 0, 1);
+                        height: parent.height;
+                        border-radius: 1.5px;
+                        background: root.accent;
+                        animate width { duration: 400ms; easing: ease-out-quart; }
+                    }
+                }
+            }
+            if root.mem-card == 2: Rectangle {
+                height: 32px;
+                border-radius: 10px;
+                background: tm-ta.has-hover ? #ffffff1a : #ffffff0d;
+                Text {
+                    text: "Task Manager";
+                    color: root.text-c;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+                tm-ta := TouchArea {
+                    clicked => {
+                        root.mem-card = 0;
+                        root.menu-action("taskmgr");
+                    }
                 }
             }
         }

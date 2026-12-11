@@ -452,6 +452,27 @@ fn main() {
     advance(800);
     snap("start-closed");
 
+    // memory card: peek on rest, full card on click
+    ui.set_mem_top(slint::ModelRc::new(slint::VecModel::from(
+        [("Zen", "3.1 GB", 1.0f32, 5usize), ("Discord", "1.4 GB", 0.45, 7), ("Cursor", "1.2 GB", 0.39, 6), ("Valorant", "980 MB", 0.31, 2), ("Explorer", "410 MB", 0.13, 8)]
+            .iter()
+            .map(|(n, sz, f, c)| MemApp { name: (*n).into(), size: (*sz).into(), frac: *f, icon: solid(18, 18, colors[*c]), has_icon: true })
+            .collect::<Vec<_>>(),
+    )));
+    let m = ui.get_hit_rects().row_data(0).unwrap();
+    move_to(at(m.x + 30.0, 20.0));
+    advance(300);
+    snap("warm-mem");
+    advance(600);
+    snap("mem-peek");
+    click(at(m.x + 30.0, 20.0), PointerEventButton::Left);
+    snap("warm-mem2");
+    advance(700);
+    snap("mem-open");
+    leave();
+    advance(1200);
+    snap("mem-closed");
+
     // memory island menu
     let m = ui.get_hit_rects().row_data(0).unwrap();
     click(at(m.x + 30.0, 20.0), PointerEventButton::Right);

@@ -18,6 +18,15 @@ export struct AppItem {
     windows: int,
 }
 
+// An app in the memory card: name, "1.2 GB", share of the biggest.
+export struct MemApp {
+    name: string,
+    size: string,
+    frac: float,
+    icon: image,
+    has-icon: bool,
+}
+
 export struct WinItem {
     title: string,
     icon: image,

@@ -14,6 +14,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
+use orion_platform::win::procmem;
 use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -95,6 +96,7 @@ struct Texts {
     mem_pct: String,
     mem_used: String,
     mem_frac: f32,
+    mem_total: String,
     has_media: bool,
     title: String,
     artist: String,
@@ -205,6 +207,8 @@ struct App {
     start_recent: Vec<(String, String)>,
     start_results: Vec<String>,
     settings: Option<SettingsWindow>,
+    procmem: procmem::Handle,
+    procmem_rev: u64,
     start_icons: HashMap<String, Image>,
     armed: Option<(String, Instant)>,
     /// Windows taskbar pins: (exe, name, shortcut, icon).
@@ -364,6 +368,8 @@ pub fn run() {
         start_recent: Vec::new(),
         start_results: Vec::new(),
         settings: None,
+        procmem: procmem::spawn(),
+        procmem_rev: 0,
         start_icons: HashMap::new(),
         armed: None,
         taskbar_pins: Vec::new(),
@@ -1258,6 +1264,7 @@ fn tick_texts(shared: &Shared) {
         t.mem_pct = format!("{}%", m.percent);
         t.mem_used = format!("{:.1} GB", m.used_bytes as f64 / (1u64 << 30) as f64);
         t.mem_frac = m.percent as f32 / 100.0;
+        t.mem_total = format!("of {:.0} GB in use", m.total_bytes as f64 / (1u64 << 30) as f64);
     }
 
     // ---- media ----
@@ -1437,6 +1444,7 @@ fn tick_texts(shared: &Shared) {
     t.start_armed = app.armed.as_ref().map(|a| a.0.clone()).unwrap_or_default();
     t.timer_done = app.alert.as_ref().is_some_and(|a| a.kind == 2);
     tick_lists(app);
+    tick_memory_card(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -1453,6 +1461,7 @@ fn tick_texts(shared: &Shared) {
         push!(date_long, set_date_long);
         push!(greeting, set_greeting);
         push!(battery, set_battery_text);
+        push!(mem_total, set_mem_total_text);
         push!(battery_frac, set_battery_frac);
         push!(charging, set_battery_charging);
         push!(mem_visible, set_mem_visible);
@@ -1512,6 +1521,46 @@ fn tick_texts(shared: &Shared) {
 }
 
 /// Stash, to-do, calendar and the account picture: rebuilt only on change.
+/// The memory card's app list: read only while a card is open.
+fn tick_memory_card(app: &mut App) {
+    let open = !app.game && app.bars.iter().any(|b| b.ui.get_mem_card() == 2);
+    let (rev, top) = {
+        let mut st = app.procmem.lock().unwrap();
+        if st.active != open {
+            st.active = open;
+            st.skip = app.cfg.game_mode.exe_names.clone();
+            if !open {
+                st.top.clear();
+                st.rev += 1;
+            }
+        }
+        (st.rev, st.top.clone())
+    };
+    if rev == app.procmem_rev {
+        return;
+    }
+    app.procmem_rev = rev;
+    let max = top.first().map(|a| a.bytes).unwrap_or(1).max(1) as f32;
+    let items: Vec<MemApp> = top
+        .iter()
+        .take(5)
+        .map(|a| {
+            let icon = app
+                .icons
+                .entry(a.exe.to_lowercase())
+                .or_insert_with(|| apps::icon_rgba(&a.exe).map(|i| rgba_image(i.width, i.height, &i.rgba)))
+                .clone();
+            let gb = a.bytes as f64 / (1u64 << 30) as f64;
+            let size = if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", a.bytes as f64 / (1u64 << 20) as f64) };
+            MemApp { name: a.name.clone().into(), size: size.into(), frac: a.bytes as f32 / max, has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+        })
+        .collect();
+    let model = slint::ModelRc::new(slint::VecModel::from(items));
+    for b in &app.bars {
+        b.ui.set_mem_top(model.clone());
+    }
+}
+
 fn tick_lists(app: &mut App) {
     // stash
     let st = app.stash.state.lock().unwrap();
@@ -1771,6 +1820,7 @@ fn update_game_mode(app: &mut App) {
             b.ui.invoke_close_menu();
             b.ui.set_qs_open(false);
             b.ui.invoke_hide_wins();
+            b.ui.set_mem_card(0);
             if b.ui.get_start_open() {
                 b.ui.invoke_close_start();
             }
