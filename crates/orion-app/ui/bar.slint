@@ -13,14 +13,14 @@ import "fonts/Figtree-ExtraBold.ttf";
 // Slint owns the geometry and exports each shape's *target* rectangle
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
-import { MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
+import { MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
-import { SettingsWindow, QuickLinkItem, SetTheme } from "settings.slint";
+import { SettingsWindow, QuickLinkItem, SetTheme, SetFlash, FindHit } from "settings.slint";
 import { ChatWindow, ChatTurn, ChatSummary } from "chat.slint";
 export { MemApp, MemSplit, WpItem, SwitchItem } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, WxNow, WxHour, WxDay }
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, WxNow, WxHour, WxDay }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -106,7 +106,7 @@ export component BarWindow inherits Window {
     in property <bool> notif-denied;
     // the peek shown on hover / for a new notification
     in property <bool> notif-peek;
-    in property <int> peek-kind; // 0 media, 1 notification, 2 timer, 3 day
+    in property <int> peek-kind; // 0 media, 1 notification, 2 timer, 3 day, 4 event, 5 volume
     in property <string> peek-title;
     in property <string> peek-body;
     in property <image> peek-image;
@@ -963,7 +963,7 @@ export component BarWindow inherits Window {
                     y: (parent.height - 6px) / 2;
                     height: 6px;
                     border-radius: 3px;
-                    background: #ffffff1f;
+                    background: Ink.fg.with-alpha(0.122);
                     Rectangle {
                         x: 0;
                         width: parent.width * clamp(root.mem-frac, 0, 1);
@@ -1241,7 +1241,7 @@ export component BarWindow inherits Window {
             width: root.sw-card;
             height: root.sw-card-h;
             border-radius: 14px;
-            background: k == root.switch-sel ? transparent : #ffffff08;
+            background: k == root.switch-sel ? transparent : Ink.fg.with-alpha(0.031);
             animate background { duration: 160ms; }
             // the live preview is drawn here by the compositor; this is
             // what shows behind it (and for minimised windows)
@@ -1342,7 +1342,7 @@ export component BarWindow inherits Window {
                 Rectangle {
                     width: max(20px, swk.preferred-width + 10px);
                     border-radius: 5px;
-                    background: #ffffff16;
+                    background: Ink.fg.with-alpha(0.086);
                     swk := Text { text: h.k; color: root.text-c; font-size: 10.5px; font-weight: 700; }
                 }
                 Text {
@@ -1445,7 +1445,7 @@ export component BarWindow inherits Window {
                 height: 40px;
                 border-radius: 20px;
                 opacity: b.shown ? 1 : 0.35;
-                background: b.on ? root.tile-on : qbta.has-hover ? #ffffff24 : #ffffff14;
+                background: b.on ? root.tile-on : qbta.has-hover ? Ink.fg.with-alpha(0.141) : Ink.fg.with-alpha(0.078);
                 animate background { duration: 160ms; }
                 Icon {
                     x: 12px;
@@ -1572,7 +1572,7 @@ export component BarWindow inherits Window {
                 height: 8px;
                 for b in 10: Rectangle {
                     border-radius: 2px;
-                    background: (b + 0.5) / 10 <= root.mem-frac ? (root.mem-frac > 0.9 ? #ff7a7a : root.accent) : #ffffff1c;
+                    background: (b + 0.5) / 10 <= root.mem-frac ? (root.mem-frac > 0.9 ? #ff7a7a : root.accent) : Ink.fg.with-alpha(0.11);
                     animate background { duration: 300ms; }
                 }
             }
@@ -1581,7 +1581,7 @@ export component BarWindow inherits Window {
                 height: 10px;
                 border-radius: 5px;
                 clip: true;
-                background: #ffffff14;
+                background: Ink.fg.with-alpha(0.078);
                 Rectangle {
                     x: 0;
                     width: parent.width * clamp(root.mem-split.in-use, 0, 1);
@@ -1612,7 +1612,7 @@ export component BarWindow inherits Window {
                             height: 7px;
                             y: 4px;
                             border-radius: 3.5px;
-                            background: k.o > 0 ? root.accent.with-alpha(k.o) : #ffffff30;
+                            background: k.o > 0 ? root.accent.with-alpha(k.o) : Ink.fg.with-alpha(0.188);
                         }
                         Text {
                             text: k.label;
@@ -1633,7 +1633,7 @@ export component BarWindow inherits Window {
             if root.mem-card == 2 && root.mem-split.known: Rectangle {
                 height: 74px;
                 border-radius: 14px;
-                background: #ffffff0b;
+                background: Ink.fg.with-alpha(0.043);
                 VerticalLayout {
                     padding: 11px;
                     padding-left: 13px;
@@ -1662,7 +1662,7 @@ export component BarWindow inherits Window {
                         Rectangle {
                             height: 4px;
                             border-radius: 2px;
-                            background: #ffffff12;
+                            background: Ink.fg.with-alpha(0.071);
                             Rectangle {
                                 x: 0;
                                 width: parent.width * clamp(row.f, 0, 1);
@@ -1731,7 +1731,7 @@ export component BarWindow inherits Window {
                     width: parent.width - 28px;
                     height: 3px;
                     border-radius: 1.5px;
-                    background: #ffffff12;
+                    background: Ink.fg.with-alpha(0.071);
                     Rectangle {
                         x: 0;
                         width: parent.width * clamp(a.frac, 0, 1);
@@ -1751,7 +1751,7 @@ export component BarWindow inherits Window {
             if root.mem-card == 2: Rectangle {
                 height: 32px;
                 border-radius: 10px;
-                background: tm-ta.has-hover ? #ffffff1a : #ffffff0d;
+                background: tm-ta.has-hover ? Ink.fg.with-alpha(0.102) : Ink.fg.with-alpha(0.051);
                 Text {
                     text: "Task Manager";
                     color: root.text-c;
@@ -1860,7 +1860,7 @@ export component BarWindow inherits Window {
             height: 118px;
             border-radius: 14px;
             clip: true;
-            background: #ffffff10;
+            background: Ink.fg.with-alpha(0.063);
             if root.has-wp-thumb: Image {
                 width: parent.width;
                 height: parent.height;
@@ -1903,7 +1903,7 @@ export component BarWindow inherits Window {
                     height: parent.ch;
                     border-radius: 10px;
                     clip: true;
-                    background: #ffffff10;
+                    background: Ink.fg.with-alpha(0.063);
                     border-width: w.current ? 2px : 0px;
                     border-color: root.accent;
                     if w.has-thumb: Image {
@@ -1913,7 +1913,7 @@ export component BarWindow inherits Window {
                         image-fit: cover;
                     }
                     Rectangle {
-                        background: wta.has-hover ? #ffffff1c : transparent;
+                        background: wta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
                     }
                     wta := TouchArea { clicked => { root.wp-pick(i); } }
                 }
@@ -1924,7 +1924,7 @@ export component BarWindow inherits Window {
                     width: parent.cw;
                     height: parent.ch;
                     border-radius: 10px;
-                    background: ata.has-hover ? #ffffff1c : #ffffff0d;
+                    background: ata.has-hover ? Ink.fg.with-alpha(0.11) : Ink.fg.with-alpha(0.051);
                     Icon { y: parent.height / 2 - 20px; name: "plus"; tint: root.text-c; }
                     Text { y: parent.height / 2 + 2px; text: "Your own…"; color: root.muted-c; font-size: 11.5px; font-weight: 650; }
                     ata := TouchArea { clicked => { root.wp-add(); } }
@@ -2110,7 +2110,7 @@ export component BarWindow inherits Window {
                 width: root.card-w;
                 height: root.card-title + root.thumb-h;
                 border-radius: 14px;
-                background: card-ta.has-hover ? #ffffff0d : transparent;
+                background: card-ta.has-hover ? Ink.fg.with-alpha(0.051) : transparent;
                 animate background { duration: 120ms; }
                 card-ta := TouchArea {
                     changed has-hover => {
@@ -2159,7 +2159,7 @@ export component BarWindow inherits Window {
                     height: 22px;
                     border-radius: 11px;
                     opacity: card-ta.has-hover ? 1 : 0;
-                    background: close-ta.has-hover ? #e5484d : #ffffff14;
+                    background: close-ta.has-hover ? #e5484d : Ink.fg.with-alpha(0.078);
                     animate opacity { duration: 100ms; }
                     animate background { duration: 100ms; }
                     Icon {
@@ -2184,7 +2184,7 @@ export component BarWindow inherits Window {
                     border-radius: 12px;
                     background: @linear-gradient(180deg, root.card-c 0%, root.panel-bottom 100%);
                     border-width: 1px;
-                    border-color: #ffffff0c;
+                    border-color: Ink.fg.with-alpha(0.047);
                     if w.has-icon: Image {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
@@ -2236,8 +2236,12 @@ export component BarWindow inherits Window {
                 image-fit: fill;
                 image-rendering: smooth;
             }
-            Rectangle {
+            if !Ink.light: Rectangle {
                 background: @linear-gradient(180deg, #00000070 0%, #000000a8 100%);
+            }
+            // light mode: a pale wash instead, so dark text stays readable
+            if Ink.light: Rectangle {
+                background: @linear-gradient(180deg, #ffffffb0 0%, #ffffffd8 100%);
             }
         }
         // panel look when open: tint at the top, near black below, glow from the artwork
@@ -2253,7 +2257,7 @@ export component BarWindow inherits Window {
                 x: parent.width * 0.5 - self.width / 2;
                 y: parent.height * 0.55 - self.height / 2;
                 background: @radial-gradient(circle, root.glow 0%, transparent 60%);
-                opacity: root.has-media && root.pill-open ? 0.85 : 0;
+                opacity: root.has-media && root.pill-open ? (Ink.light ? 0.22 : 0.85) : 0;
             }
         }
 
@@ -2453,10 +2457,10 @@ export component BarWindow inherits Window {
                             source: root.peek-image;
                             image-fit: contain;
                         }
-                        if (root.peek-kind == 0 && !root.has-artwork) || (root.peek-kind == 1 && !root.peek-has-image) || root.peek-kind == 2: Icon {
+                        if (root.peek-kind == 0 && !root.has-artwork) || (root.peek-kind == 1 && !root.peek-has-image) || root.peek-kind == 2 || root.peek-kind == 4 || root.peek-kind == 5: Icon {
                             x: 12px;
                             y: 12px;
-                            name: root.peek-kind == 0 ? "volume" : root.peek-kind == 1 ? "bell" : "timer";
+                            name: root.peek-kind == 0 || root.peek-kind == 5 ? "volume" : root.peek-kind == 1 ? "bell" : root.peek-kind == 4 ? "calendar" : "timer";
                             tint: root.peek-kind == 2 ? root.orange : root.accent;
                             stroke-w: 1.6px;
                         }
@@ -2481,13 +2485,31 @@ export component BarWindow inherits Window {
                             overflow: elide;
                             max-width: 250px;
                         }
-                        Text {
+                        if root.peek-kind != 5: Text {
                             text: root.peek-body;
                             color: root.muted-c;
                             font-size: 12px;
                             font-weight: 600;
                             overflow: elide;
                             max-width: 250px;
+                        }
+                        // volume keys: a bar that follows the level
+                        if root.peek-kind == 5: Rectangle {
+                            height: 14px;
+                            width: 170px;
+                            Rectangle {
+                                y: 5px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: Ink.fg.with-alpha(0.14);
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * (root.muted ? 0 : root.volume);
+                                    border-radius: 2.5px;
+                                    background: root.accent;
+                                    animate width { duration: 120ms; easing: ease-out; }
+                                }
+                            }
                         }
                     }
                     if root.peek-kind == 0: Wave {
@@ -2745,7 +2767,7 @@ export component BarWindow inherits Window {
             ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 100%)
             : @linear-gradient(180deg, #1d1519 0%, #141013 100%);
         border-width: root.menu-joined ? 0px : 1px;
-        border-color: #ffffff14;
+        border-color: Ink.fg.with-alpha(0.078);
         drop-shadow-blur: root.menu-joined ? 0px : 18px;
         drop-shadow-color: root.menu-joined ? transparent : #00000066;
         drop-shadow-offset-y: 4px;
@@ -2761,7 +2783,7 @@ export component BarWindow inherits Window {
                 for it in root.menu-items: Rectangle {
                     height: it.header ? 34px : 32px;
                     border-radius: 9px;
-                    background: !it.header && ita.has-hover ? #ffffff14 : transparent;
+                    background: !it.header && ita.has-hover ? Ink.fg.with-alpha(0.078) : transparent;
                     Icon {
                         x: 12px;
                         y: (parent.height - 16px) / 2;

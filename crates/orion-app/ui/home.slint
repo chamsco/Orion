@@ -1,7 +1,7 @@
 // The pill's open panel ("home"): you and the time, what is playing, timer
 // and focus, the stash, to-do, notifications and the month. It scrolls when
 // it is taller than the screen allows.
-import { NotifItem, Palette, Icon, Glyph, WeatherIcon, IconButton, Card, Chip } from "parts.slint";
+import { NotifItem, Palette, Icon, Glyph, WeatherIcon, IconButton, Card, Chip, Ink } from "parts.slint";
 
 export struct StashItem {
     // 0 text, 1 picture, 2 file, 3 kept notification
@@ -102,7 +102,7 @@ component SectionHead inherits Rectangle {
         x: 0;
         width: t.preferred-width + 40px + nt.preferred-width;
         border-radius: 8px;
-        background: hta.has-hover ? #ffffff10 : transparent;
+        background: hta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
         // a round "open" button, always there, so the way in is obvious
         Rectangle {
             x: parent.width - 24px;
@@ -110,7 +110,7 @@ component SectionHead inherits Rectangle {
             width: 20px;
             height: 20px;
             border-radius: 10px;
-            background: hta.has-hover ? root.pal.accent-soft : #ffffff16;
+            background: hta.has-hover ? root.pal.accent-soft : Ink.fg.with-alpha(0.086);
             Icon {
                 x: 4px;
                 y: 4px;
@@ -151,7 +151,7 @@ component SectionHead inherits Rectangle {
         height: 22px;
         y: 1px;
         border-radius: 11px;
-        background: ata.has-hover ? #ffffff1c : transparent;
+        background: ata.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
         al := Text {
             text: root.action;
             color: root.pal.muted;
@@ -229,7 +229,7 @@ component NotifCard inherits Rectangle {
         ]
         Rectangle {
             border-radius: 14px;
-            background: ta.has-hover && !root.dragging ? #ffffff0c : transparent;
+            background: ta.has-hover && !root.dragging ? Ink.fg.with-alpha(0.047) : transparent;
             animate background { duration: 120ms; }
         }
         Rectangle {
@@ -288,7 +288,7 @@ component NotifCard inherits Rectangle {
             height: 26px;
             border-radius: 13px;
             opacity: ta.has-hover && !root.dragging ? 1 : 0;
-            background: kta.has-hover ? #ffffff26 : #ffffff12;
+            background: kta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.071);
             animate opacity, background { duration: 110ms; }
             Icon { x: 5px; y: 5px; name: "keep"; tint: root.pal.text; stroke-w: 1.5px; }
             kta := TouchArea {
@@ -306,7 +306,7 @@ component NotifCard inherits Rectangle {
             height: 26px;
             border-radius: 13px;
             opacity: ta.has-hover && !root.dragging ? 1 : 0;
-            background: xta.has-hover ? #e5484d : #ffffff12;
+            background: xta.has-hover ? #e5484d : Ink.fg.with-alpha(0.071);
             animate opacity, background { duration: 110ms; }
             Icon { x: 5px; y: 5px; name: "close"; tint: root.pal.text; stroke-w: 1.7px; }
             xta := TouchArea { clicked => { root.flying = true; } }
@@ -382,7 +382,7 @@ component StashTile inherits Rectangle {
         }
     }
     Rectangle {
-        background: ta.has-hover ? #ffffff10 : transparent;
+        background: ta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
         animate background { duration: 110ms; }
     }
     Rectangle {
@@ -426,7 +426,7 @@ export component TrayCard inherits Card {
         width: 32px;
         height: 32px;
         border-radius: 9px;
-        background: tta.has-hover ? #ffffff1a : transparent;
+        background: tta.has-hover ? Ink.fg.with-alpha(0.102) : transparent;
         animate background { duration: 100ms; }
         if t.has-icon: Image {
             width: 18px;
@@ -667,7 +667,7 @@ export component HomePanel inherits Rectangle {
                         height: 28px;
                         y: 1px;
                         border-radius: 14px;
-                        background: wta.has-hover ? #ffffff26 : #ffffff14;
+                        background: wta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
                         wx := HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 11px;
@@ -769,7 +769,7 @@ export component HomePanel inherits Rectangle {
                     width: parent.width - 76px - 46px - 116px;
                     height: 4px;
                     border-radius: 2px;
-                    background: #ffffff24;
+                    background: Ink.fg.with-alpha(0.141);
                     Rectangle {
                         x: 0;
                         width: parent.width * clamp(root.progress, 0, 1);
@@ -902,7 +902,7 @@ export component HomePanel inherits Rectangle {
                         width: parent.width - 24px;
                         height: 3px;
                         border-radius: 1.5px;
-                        background: #ffffff18;
+                        background: Ink.fg.with-alpha(0.094);
                         Rectangle {
                             x: 0;
                             width: parent.width * (1 - clamp(root.timer-frac, 0, 1));
@@ -932,7 +932,7 @@ export component HomePanel inherits Rectangle {
                         width: parent.width - 24px;
                         height: 3px;
                         border-radius: 1.5px;
-                        background: #ffffff18;
+                        background: Ink.fg.with-alpha(0.094);
                         Rectangle {
                             x: 0;
                             width: parent.width * (1 - clamp(root.focus-frac, 0, 1));
@@ -1036,7 +1036,7 @@ export component HomePanel inherits Rectangle {
                             width: 18px;
                             height: 18px;
                             border-radius: 6px;
-                            background: exta.has-hover ? #ffffff1a : transparent;
+                            background: exta.has-hover ? Ink.fg.with-alpha(0.102) : transparent;
                             Path {
                                 width: 11px;
                                 height: 11px;
@@ -1058,7 +1058,7 @@ export component HomePanel inherits Rectangle {
                             width: parent.cw;
                             height: 50px;
                             border-radius: 12px;
-                            background: d.today ? #ffffff14 : wkta.has-hover ? #ffffff0a : transparent;
+                            background: d.today ? Ink.fg.with-alpha(0.078) : wkta.has-hover ? Ink.fg.with-alpha(0.039) : transparent;
                             Text {
                                 y: 5px;
                                 width: parent.width;
@@ -1100,7 +1100,7 @@ export component HomePanel inherits Rectangle {
                     Rectangle {
                         height: 30px;
                         border-radius: 9px;
-                        background: #ffffff0c;
+                        background: Ink.fg.with-alpha(0.047);
                         quick-in := TextInput {
                             x: 10px;
                             width: parent.width - 20px;
@@ -1169,7 +1169,7 @@ export component HomePanel inherits Rectangle {
                             for c[ci] in ["All", "Text", "Files", "Codes"]: Rectangle {
                                 width: ct.preferred-width + 22px;
                                 border-radius: 8px;
-                                background: root.stash-filter == ci ? #ffffff22 : sfta.has-hover ? #ffffff0e : transparent;
+                                background: root.stash-filter == ci ? Ink.fg.with-alpha(0.133) : sfta.has-hover ? Ink.fg.with-alpha(0.055) : transparent;
                                 animate background { duration: 140ms; }
                                 ct := Text { text: c; color: root.stash-filter == ci ? root.pal.text : root.pal.muted; font-size: 12px; font-weight: 700; }
                                 sfta := TouchArea { mouse-cursor: pointer; clicked => { root.stash-filter = ci; } }
@@ -1187,7 +1187,7 @@ export component HomePanel inherits Rectangle {
                         height: self.shown ? 48px : 0px;
                         visible: self.shown;
                         border-radius: 12px;
-                        background: srta.has-hover ? #ffffff10 : transparent;
+                        background: srta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
                         animate background { duration: 120ms; }
                         srta := TouchArea { mouse-cursor: pointer; clicked => { root.stash-use(k); } }
                         Rectangle {
@@ -1197,7 +1197,7 @@ export component HomePanel inherits Rectangle {
                             height: 36px;
                             border-radius: 8px;
                             clip: true;
-                            background: s.kind == 4 ? root.pal.accent-soft : #ffffff12;
+                            background: s.kind == 4 ? root.pal.accent-soft : Ink.fg.with-alpha(0.071);
                             if s.has-image: Image { width: parent.width; height: parent.height; source: s.image; image-fit: cover; }
                             if !s.has-image && s.kind != 4: Icon {
                                 name: s.kind == 2 ? "file" : s.kind == 3 ? "bell" : "text";
@@ -1233,7 +1233,7 @@ export component HomePanel inherits Rectangle {
                             width: 22px;
                             height: 22px;
                             border-radius: 11px;
-                            background: srx.has-hover ? #ff6b6bc0 : #ffffff1a;
+                            background: srx.has-hover ? #ff6b6bc0 : Ink.fg.with-alpha(0.102);
                             Icon { name: "close"; tint: root.pal.text; width: 9px; height: 9px; }
                             srx := TouchArea { clicked => { root.stash-remove(k); } }
                         }
@@ -1267,7 +1267,7 @@ export component HomePanel inherits Rectangle {
                 for t[k] in root.todos: Rectangle {
                     height: 30px;
                     border-radius: 9px;
-                    background: tra.has-hover ? #ffffff0c : transparent;
+                    background: tra.has-hover ? Ink.fg.with-alpha(0.047) : transparent;
                     tra := TouchArea { clicked => { root.todo-toggle(k); } }
                     Rectangle {
                         x: 6px;
@@ -1304,7 +1304,7 @@ export component HomePanel inherits Rectangle {
                         height: 22px;
                         border-radius: 11px;
                         opacity: tra.has-hover ? 1 : 0;
-                        background: dta.has-hover ? #ffffff26 : transparent;
+                        background: dta.has-hover ? Ink.fg.with-alpha(0.149) : transparent;
                         Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
                         dta := TouchArea { clicked => { root.todo-remove(k); } }
                     }
@@ -1312,7 +1312,7 @@ export component HomePanel inherits Rectangle {
                 Rectangle {
                     height: 34px;
                     border-radius: 11px;
-                    background: todo-in.has-focus ? #ffffff14 : #ffffff0a;
+                    background: todo-in.has-focus ? Ink.fg.with-alpha(0.078) : Ink.fg.with-alpha(0.039);
                     Icon { x: 10px; y: 9px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
                     if todo-in.text == "": Text {
                         x: 34px;
@@ -1376,7 +1376,7 @@ export component HomePanel inherits Rectangle {
                 if root.view != 5 && root.notifs.length > root.notifs-top.length: Rectangle {
                     height: 32px;
                     border-radius: 10px;
-                    background: vta.has-hover ? #ffffff14 : #ffffff0a;
+                    background: vta.has-hover ? Ink.fg.with-alpha(0.078) : Ink.fg.with-alpha(0.039);
                     Text {
                         text: "View all " + root.notifs.length;
                         color: root.pal.text;
@@ -1461,7 +1461,7 @@ export component HomePanel inherits Rectangle {
                         width: mod(k, 3) == 0 ? 4px : 3px;
                         height: self.width;
                         border-radius: self.width / 2;
-                        background: #ffffffc0;
+                        background: Ink.fg.with-alpha(0.753);
                     }
                     HorizontalLayout {
                         x: 12px;
@@ -1489,7 +1489,7 @@ export component HomePanel inherits Rectangle {
                     }
                     Text { x: 14px; y: 28px; text: root.wx.temp; color: white; font-size: 46px; font-weight: 500; }
                     Text { x: 14px; y: 84px; text: root.wx.words; color: white; font-size: 14px; font-weight: 750; }
-                    Text { x: 14px; y: 103px; text: root.wx.line; color: #ffffffc8; font-size: 11.5px; font-weight: 600; }
+                    Text { x: 14px; y: 103px; text: root.wx.line; color: Ink.fg.with-alpha(0.784); font-size: 11.5px; font-weight: 600; }
                     WeatherIcon {
                         x: parent.width - 96px;
                         y: 20px;
@@ -1590,7 +1590,7 @@ export component HomePanel inherits Rectangle {
                                 width: parent.width - 152px - 40px;
                                 height: 5px;
                                 border-radius: 2.5px;
-                                background: #ffffff14;
+                                background: Ink.fg.with-alpha(0.078);
                                 Rectangle {
                                     x: parent.width * d.a;
                                     width: max(6px, parent.width * (d.b - d.a));
@@ -1624,7 +1624,7 @@ export component HomePanel inherits Rectangle {
                         x: 0;
                         width: ctt.preferred-width + 30px;
                         border-radius: 8px;
-                        background: cta.has-hover ? #ffffff10 : transparent;
+                        background: cta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
                         Icon { x: parent.width - 18px; y: 7px; width: 12px; height: 12px; name: "chev-right"; tint: root.pal.muted; stroke-w: 1.8px; }
                         cta := TouchArea { clicked => { root.view = 6; } }
                     }
@@ -1745,7 +1745,7 @@ export component HomePanel inherits Rectangle {
                             width: 22px;
                             height: 22px;
                             border-radius: 11px;
-                            background: rta.has-hover ? #ffffff26 : transparent;
+                            background: rta.has-hover ? Ink.fg.with-alpha(0.149) : transparent;
                             Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
                             rta := TouchArea { clicked => { root.cal-remove-event(a.local); } }
                         }
@@ -1753,7 +1753,7 @@ export component HomePanel inherits Rectangle {
                     Rectangle {
                         height: 36px;
                         border-radius: 11px;
-                        background: ev-in.has-focus ? #ffffff14 : #ffffff0a;
+                        background: ev-in.has-focus ? Ink.fg.with-alpha(0.078) : Ink.fg.with-alpha(0.039);
                         Icon { x: 10px; y: 10px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
                         if ev-in.text == "": Text {
                             x: 34px;
@@ -1789,7 +1789,7 @@ export component HomePanel inherits Rectangle {
                     Rectangle {
                         height: 36px;
                         border-radius: 11px;
-                        background: link-in.has-focus ? #ffffff14 : #ffffff0a;
+                        background: link-in.has-focus ? Ink.fg.with-alpha(0.078) : Ink.fg.with-alpha(0.039);
                         Icon { x: 10px; y: 10px; name: "calendar"; tint: root.pal.muted; stroke-w: 1.5px; }
                         if link-in.text == "": Text {
                             x: 34px;
@@ -1874,7 +1874,7 @@ export component HomePanel inherits Rectangle {
                 Rectangle {
                     width: back-row.preferred-width;
                     border-radius: 8px;
-                    background: back-ta.has-hover ? #ffffff12 : transparent;
+                    background: back-ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                     back-row := HorizontalLayout {
                         padding-left: 4px;
                         padding-right: 8px;
@@ -1920,7 +1920,7 @@ export component HomePanel inherits Rectangle {
                         y: (parent.height - 4px) / 2;
                         height: 4px;
                         border-radius: 2px;
-                        background: #ffffff1c;
+                        background: Ink.fg.with-alpha(0.11);
                         Rectangle {
                             x: 0;
                             width: parent.width * (1 - clamp(root.timer-frac, 0, 1));

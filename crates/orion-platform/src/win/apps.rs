@@ -76,6 +76,15 @@ pub fn list_windows() -> Vec<OpenApp> {
 /// who may do this; the standard Alt-key nudge makes it work after a click on
 /// our own overlay.
 pub fn activate(h: RawHwnd) {
+    // with the admin helper on, it does this: it can reach admin windows too
+    if super::helper::connected() {
+        super::helper::send(format!("focus {h}"));
+        return;
+    }
+    activate_here(h);
+}
+
+pub(crate) fn activate_here(h: RawHwnd) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
     let hw = hwnd(h);
     unsafe {
@@ -92,6 +101,14 @@ pub fn activate(h: RawHwnd) {
 
 /// Minimise a window (the taskbar's "click the active app" behaviour).
 pub fn minimize(h: RawHwnd) {
+    if super::helper::connected() {
+        super::helper::send(format!("min {h}"));
+        return;
+    }
+    minimize_here(h);
+}
+
+pub(crate) fn minimize_here(h: RawHwnd) {
     unsafe {
         let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
     }
@@ -113,6 +130,8 @@ pub struct Shown {
     placement: Option<WINDOWPLACEMENT>,
     /// The window that was just above it, to restore the Z order.
     above: RawHwnd,
+    /// Done by the admin helper, which keeps the rest.
+    remote: bool,
 }
 
 /// Show a window in front of the others without activating it (no focus
@@ -120,6 +139,14 @@ pub struct Shown {
 /// minimised again by `put_back`. Window animations are off meanwhile so it
 /// just appears.
 pub fn show_for_look(h: RawHwnd) -> Shown {
+    if super::helper::connected() {
+        super::helper::send(format!("look {h}"));
+        return Shown { h, placement: None, above: 0, remote: true };
+    }
+    show_for_look_here(h)
+}
+
+pub(crate) fn show_for_look_here(h: RawHwnd) -> Shown {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
     let hw = hwnd(h);
     unsafe {
@@ -140,7 +167,7 @@ pub fn show_for_look(h: RawHwnd) -> Shown {
         let _ = SetWindowPos(hw, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
         let _ = SetWindowPos(hw, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
         let _ = SetWindowPos(hw, Some(HWND_TOP), 0, 0, 0, 0, flags);
-        Shown { h, placement, above }
+        Shown { h, placement, above, remote: false }
     }
 }
 
@@ -148,6 +175,10 @@ pub fn show_for_look(h: RawHwnd) -> Shown {
 /// the Z order.
 pub fn put_back(s: Shown) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    if s.remote {
+        super::helper::send(format!("back {}", s.h));
+        return;
+    }
     let hw = hwnd(s.h);
     unsafe {
         if let Some(mut wp) = s.placement {
@@ -165,6 +196,10 @@ pub fn put_back(s: Shown) {
 /// animations back on.
 pub fn keep(s: Shown) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    if s.remote {
+        super::helper::send(format!("keep {}", s.h));
+        return;
+    }
     unsafe {
         let on = BOOL(0);
         let _ = DwmSetWindowAttribute(hwnd(s.h), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4);

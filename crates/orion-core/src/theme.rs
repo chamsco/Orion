@@ -65,15 +65,37 @@ impl Theme {
     /// Theme from the wallpaper's main colour: islands are a dark version of
     /// that colour, accents a light one.
     pub fn from_accent(r: u8, g: u8, b: u8) -> Self {
+        Self::build(r, g, b, false, false)
+    }
+
+    /// `light`: pale frosted islands with dark text. `rich`: more of the
+    /// wallpaper's colour in the islands and panels.
+    pub fn build(r: u8, g: u8, b: u8, light: bool, rich: bool) -> Self {
         let (h, s, l) = rgb_to_hsl(r, g, b);
         // Grey (or near-white / near-black) wallpapers get a neutral bar
         // instead of a random tint.
         let chroma = s * (1.0 - (2.0 * l - 1.0).abs());
         let k = (s / 0.25).clamp(0.0, 1.0) * (chroma / 0.04).clamp(0.0, 1.0);
         // Vivid wallpapers get slightly more colourful islands.
-        let si = 0.37 + 0.10 * ((s - 0.5) / 0.5).clamp(0.0, 1.0);
+        let si = (0.37 + 0.10 * ((s - 0.5) / 0.5).clamp(0.0, 1.0)) * if rich { 1.6 } else { 1.0 };
         // Neutral bars still need a visible accent: soft blue.
         let (ah, ak) = if k < 0.2 { (218.0, 1.0) } else { (h, k.max(0.4)) };
+        if light {
+            return Theme {
+                island_top: hsl(h, si * k * 0.7, 0.95, 236),
+                island_bottom: hsl(h, si * k * 0.7, 0.91, 236),
+                accent: hsl(ah, 0.62 * ak, 0.46, 255),
+                accent_soft: hsl(h, 0.40 * k, 0.84, 255),
+                text: hsl(h, 0.30 * k, 0.11, 255),
+                muted: hsl(h, 0.12 * k, 0.40, 255),
+                panel_mid: hsl(h, 0.22 * k * if rich { 1.6 } else { 1.0 }, 0.95, 255),
+                panel_bottom: hsl(h, 0.12 * k, 0.975, 255),
+                card: hsl(h, 0.10 * k, 0.86, 200),
+                tile_on: hsl(ah, 0.70 * ak, 0.50, 255),
+                tile_light: hsl(ah, 0.55 * ak, 0.32, 255),
+                on_tile: hsl(ah, 0.30 * ak, 0.97, 255),
+            };
+        }
         Theme {
             island_top: hsl(h, si * k, 0.15, 247),
             island_bottom: hsl(h, si * k, 0.12, 247),
@@ -81,7 +103,7 @@ impl Theme {
             accent_soft: hsl(h, 0.46 * k, 0.24, 255),
             text: hsl(h, 0.30 * k, 0.96, 255),
             muted: hsl(h, 0.14 * k, 0.68, 255),
-            panel_mid: hsl(h, 0.30 * k, 0.055, 255),
+            panel_mid: hsl(h, 0.30 * k * if rich { 1.6 } else { 1.0 }, if rich { 0.075 } else { 0.055 }, 255),
             panel_bottom: hsl(h, 0.20 * k, 0.025, 255),
             card: hsl(h, 0.07 * k, 0.21, 225),
             tile_on: hsl(ah, 0.70 * ak, 0.65, 255),

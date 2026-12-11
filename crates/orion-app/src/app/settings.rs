@@ -26,6 +26,82 @@ const PAGE_WORDS: [&str; 14] = [
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
 const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
+const HEADS_UP: [u32; 5] = [0, 5, 15, 30, 60];
+const PAGE_LABELS: [&str; 14] = ["General", "Islands", "Appearance", "Home panel", "Search", "Games", "About", "Notifications", "Privacy", "Shortcuts", "AI chat", "Widgets", "Sound and music", "Windows"];
+
+/// Every setting row, read from the settings UI itself so the index never
+/// falls behind it: (title, help, page).
+fn setting_rows() -> &'static [(String, String, usize)] {
+    static ROWS: std::sync::OnceLock<Vec<(String, String, usize)>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        let src = include_str!("../../ui/settings.slint");
+        let quoted = |l: &str, key: &str| -> Option<String> {
+            let rest = l.trim().strip_prefix(key)?.trim();
+            let rest = rest.strip_prefix('"')?;
+            let end = rest.find("\";")?;
+            Some(rest[..end].to_string())
+        };
+        let mut out = Vec::new();
+        let mut page: Option<usize> = None;
+        let mut pending: Option<String> = None;
+        for l in src.lines() {
+            let t = l.trim();
+            if let Some(n) = t.strip_prefix("if root.page == ").and_then(|r| r.split(':').next()).and_then(|n| n.trim().parse::<usize>().ok()) {
+                page = Some(n);
+                continue;
+            }
+            let Some(p) = page else { continue };
+            if t.starts_with("Row {") {
+                pending = None;
+            }
+            if let Some(title) = quoted(t, "title:") {
+                if let Some(prev) = pending.take() {
+                    out.push((prev, String::new(), p));
+                }
+                pending = Some(title);
+            } else if let Some(help) = quoted(t, "help:") {
+                if let Some(title) = pending.take() {
+                    out.push((title, help, p));
+                }
+            }
+        }
+        if let (Some(t), Some(p)) = (pending, page) {
+            out.push((t, String::new(), p));
+        }
+        out
+    })
+}
+
+/// Settings matching what was typed, best first: title start, title, help.
+fn find_hits(q: &str) -> Vec<FindHit> {
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(u8, &(String, String, usize))> = setting_rows()
+        .iter()
+        .filter_map(|r| {
+            let (t, h) = (r.0.to_lowercase(), r.1.to_lowercase());
+            let s = if t.starts_with(q) {
+                0
+            } else if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
+                1
+            } else if t.contains(q) {
+                2
+            } else if h.contains(q) || PAGE_WORDS[r.2.min(13)].split(' ').any(|w| w == q) && h.is_empty() {
+                3
+            } else {
+                return None;
+            };
+            Some((s, r))
+        })
+        .collect();
+    scored.sort_by_key(|(s, _)| *s);
+    scored
+        .into_iter()
+        .take(7)
+        .map(|(_, r)| FindHit { title: r.0.clone().into(), page: PAGE_LABELS[r.2.min(13)].into(), i: r.2 as i32 })
+        .collect()
+}
 const ENGINES: [&str; 4] = ["google", "duckduckgo", "bing", "brave"];
 
 thread_local! {
@@ -88,6 +164,8 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_reserve_top(cfg.shell.reserve_top);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
+    ui.set_admin_helper(cfg.shell.admin_helper);
+    ui.set_helper_status(helper_status().into());
     ui.set_auto_update(cfg.shell.auto_update);
     ui.set_lyrics(cfg.panel.lyrics);
     ui.set_has_anthropic(keys::has("anthropic"));
@@ -108,6 +186,12 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     let m = cfg.apps.max_shown;
     ui.set_apps_max(APPS_MAX.iter().position(|&x| x == m).unwrap_or(if m == 0 { 4 } else { 2 }) as i32);
     ui.set_wallpaper_colors(cfg.appearance.wallpaper_colors);
+    let a = &cfg.appearance;
+    ui.set_size(match a.size.as_str() { "small" => 0, "large" => 2, "larger" => 3, _ => 1 });
+    ui.set_theme_mode(match a.theme.as_str() { "light" => 1, "auto" => 2, _ => 0 });
+    ui.set_wp_tint(if !a.wallpaper_colors { 0 } else if a.tint == "rich" { 2 } else { 1 });
+    ui.set_glass(a.glass);
+    ui.set_glass_bar(a.glass_bar as i32);
     let accent = cfg.appearance.accent.to_lowercase();
     ui.set_accent(ACCENTS.iter().position(|a| *a == accent).map(|i| i as i32).unwrap_or(-1));
     ui.set_tiles(cfg.panel.layout == "tiles");
@@ -116,6 +200,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_show_todo(cfg.panel.show_todo);
     ui.set_show_notifs(cfg.panel.show_notifs);
     ui.set_show_cal(cfg.panel.show_calendar);
+    ui.set_heads_up(HEADS_UP.iter().position(|&m| m == cfg.calendar.heads_up).unwrap_or(3) as i32);
     ui.set_town(cfg.weather.town.clone().into());
     ui.set_ai_provider(if cfg.ai.provider == "chatgpt" { 1 } else { 0 });
     ui.set_claude_model(cfg.ai.claude_model.clone().into());
@@ -136,6 +221,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.reserve_top = ui.get_reserve_top();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
+    c.shell.admin_helper = ui.get_admin_helper();
     c.shell.auto_update = ui.get_auto_update();
     c.panel.lyrics = ui.get_lyrics();
     c.appearance.clock_hours = ["auto", "12", "24"][ui.get_clock_hours().clamp(0, 2) as usize].into();
@@ -152,6 +238,13 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.appearance.show_wallpaper = ui.get_show_wallpaper();
     c.apps.max_shown = APPS_MAX.get(ui.get_apps_max().max(0) as usize).copied().unwrap_or(10);
     c.appearance.wallpaper_colors = ui.get_wallpaper_colors();
+    c.appearance.size = ["small", "normal", "large", "larger"][ui.get_size().clamp(0, 3) as usize].into();
+    c.appearance.theme = ["dark", "light", "auto"][ui.get_theme_mode().clamp(0, 2) as usize].into();
+    if ui.get_wp_tint() != 0 {
+        c.appearance.tint = if ui.get_wp_tint() == 2 { "rich" } else { "subtle" }.into();
+    }
+    c.appearance.glass = ui.get_glass();
+    c.appearance.glass_bar = ui.get_glass_bar() == 1;
     if let Some(a) = usize::try_from(ui.get_accent()).ok().and_then(|i| ACCENTS.get(i)) {
         c.appearance.accent = a.to_string();
     }
@@ -161,6 +254,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.panel.show_todo = ui.get_show_todo();
     c.panel.show_notifs = ui.get_show_notifs();
     c.panel.show_calendar = ui.get_show_cal();
+    c.calendar.heads_up = HEADS_UP[ui.get_heads_up().clamp(0, 4) as usize];
     c.weather.town = ui.get_town().trim().to_string();
     c.ai.provider = if ui.get_ai_provider() == 1 { "chatgpt" } else { "claude" }.into();
     let m = ui.get_claude_model().trim().to_string();
@@ -367,14 +461,55 @@ fn open_now(app: &mut App, page: i32) {
                 with_app(&w, |app| {
                     let Some(s) = app.settings.as_ref() else { return };
                     let hits: Vec<bool> = PAGE_WORDS.iter().zip(PAGE_NAMES).map(|(w, n)| q.is_empty() || w.contains(&q) || n.contains(&q)).collect();
-                    if !q.is_empty() {
+                    let found = find_hits(&q);
+                    if found.is_empty() && !q.is_empty() {
                         if let Some(i) = hits.iter().position(|&h| h) {
                             s.set_page(i as i32);
                         }
                     }
+                    s.set_hits(slint::ModelRc::new(slint::VecModel::from(found)));
                     s.set_page_match(slint::ModelRc::new(slint::VecModel::from(hits)));
                 });
             });
+        });
+        ui.on_helper_install(|| {
+            // the copy that ships next to orion.exe installs itself
+            let exe = std::env::current_exe().ok().map(|p| p.with_file_name("orion-helper.exe"));
+            match exe {
+                Some(p) if p.is_file() => helper::install_with_prompt(&p.display().to_string()),
+                _ => tracing::warn!("orion-helper.exe is missing next to orion.exe"),
+            }
+        });
+        ui.on_helper_remove(|| {
+            if helper::connected() {
+                helper::ask_uninstall();
+            } else if helper::is_installed() {
+                user::open_as_admin(&helper::installed_path().display().to_string(), "--uninstall");
+            }
+        });
+        ui.on_feedback(|kind, text, info| {
+            let kind = ["Bug", "Idea", "Other"][kind.clamp(0, 2) as usize];
+            let text = text.trim().to_string();
+            let first = text.lines().next().unwrap_or("").chars().take(70).collect::<String>();
+            let title = if first.is_empty() { kind.to_string() } else { format!("[{kind}] {first}") };
+            let mut body = text.clone();
+            if info {
+                body.push_str(&format!("\n\n---\nOrion {} · {}", env!("CARGO_PKG_VERSION"), user::windows_version()));
+            }
+            let label = match kind { "Bug" => "bug", "Idea" => "enhancement", _ => "" };
+            let mut url = format!("https://github.com/chamsco/orion/issues/new?title={}&body={}", user::url_encode(&title), user::url_encode(&body));
+            if !label.is_empty() {
+                url.push_str(&format!("&labels={label}"));
+            }
+            // keep the link a sensible length for the browser
+            if url.len() > 7000 {
+                url.truncate(7000);
+                // never cut a %XX code in half
+                if let Some(p) = url[url.len() - 2..].find('%') {
+                    url.truncate(url.len() - 2 + p);
+                }
+            }
+            user::open(&url, None);
         });
         let w = me.clone();
         ui.on_closed(move || {
@@ -426,6 +561,7 @@ fn open_now(app: &mut App, page: i32) {
 
 pub(super) fn theme(ui: &SettingsWindow, app: &App) {
     let t = &app.theme;
+    ui.global::<Ink>().set_light(app.light);
     let g = ui.global::<SetTheme>();
     g.set_top(color(t.island_top));
     g.set_bottom(color(t.island_bottom));

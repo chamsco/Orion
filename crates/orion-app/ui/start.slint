@@ -1,6 +1,6 @@
 // Orion's Start: what the pill turns into when the Windows logo is clicked.
 // Search box on top, pinned apps, recent files, and the power row.
-import { Palette, Icon, Avatar } from "parts.slint";
+import { Palette, Icon, Avatar, Ink } from "parts.slint";
 
 export struct StartApp {
     name: string,
@@ -46,7 +46,7 @@ component PowerButton inherits Rectangle {
     width: 34px;
     height: 34px;
     border-radius: 17px;
-    background: root.armed ? #ff7a7a40 : ta.has-hover ? #ffffff1c : transparent;
+    background: root.armed ? #ff7a7a40 : ta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
     animate background { duration: 140ms; }
     Icon {
         x: 9px;
@@ -168,7 +168,7 @@ export component StartPanel inherits Rectangle {
             width: 34px;
             height: 22px;
             border-radius: 7px;
-            background: #ffffff14;
+            background: Ink.fg.with-alpha(0.078);
             Text {
                 text: "esc";
                 color: root.pal.muted;
@@ -198,7 +198,7 @@ export component StartPanel inherits Rectangle {
                 width: all-row.preferred-width;
                 height: 22px;
                 border-radius: 8px;
-                background: all-ta.has-hover ? #ffffff12 : transparent;
+                background: all-ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                 all-row := HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 4px;
@@ -231,7 +231,7 @@ export component StartPanel inherits Rectangle {
                 width: root.cell-w;
                 height: 76px;
                 border-radius: 12px;
-                background: pta.has-hover ? #ffffff12 : transparent;
+                background: pta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                 AppIcon {
                     x: (parent.width - 36px) / 2;
                     y: 8px;
@@ -269,7 +269,7 @@ export component StartPanel inherits Rectangle {
                 width: (root.width - 2 * root.pad) / 2 - 6px;
                 height: 44px;
                 border-radius: 10px;
-                background: rta.has-hover ? #ffffff12 : transparent;
+                background: rta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                 AppIcon {
                     x: 8px;
                     y: 8px;
@@ -320,7 +320,7 @@ export component StartPanel inherits Rectangle {
                 width: root.list-w + 6px;
                 height: 44px;
                 border-radius: 12px;
-                background: k == root.sel ? #ffffff1c : sta.has-hover ? #ffffff10 : transparent;
+                background: k == root.sel ? Ink.fg.with-alpha(0.11) : sta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
                 animate background { duration: 120ms; }
                 AppIcon {
                     x: 10px;
@@ -366,7 +366,7 @@ export component StartPanel inherits Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 6px;
-                    background: #ffffff1a;
+                    background: Ink.fg.with-alpha(0.102);
                     Text { text: "↵"; color: root.pal.text; font-size: 12px; font-weight: 700; }
                 }
                 sta := TouchArea {
@@ -381,7 +381,7 @@ export component StartPanel inherits Rectangle {
                 width: root.width - root.pad - self.x;
                 height: parent.height - 22px;
                 border-radius: 18px;
-                background: #ffffff0a;
+                background: Ink.fg.with-alpha(0.039);
                 VerticalLayout {
                     padding: 18px;
                     padding-top: 22px;
@@ -426,7 +426,7 @@ export component StartPanel inherits Rectangle {
                     for act[j] in root.cur.actions: Rectangle {
                         height: 34px;
                         border-radius: 10px;
-                        background: ata2.has-hover ? #ffffff12 : transparent;
+                        background: ata2.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                         Icon {
                             x: 10px;
                             name: act == "Show in folder" ? "folder" : act == "Run as administrator" ? "lock" : act == "Copy link" ? "copy" : j == 0 ? "run" : "chevron";
@@ -447,7 +447,7 @@ export component StartPanel inherits Rectangle {
                             width: 22px;
                             height: 22px;
                             border-radius: 6px;
-                            background: #ffffff1a;
+                            background: Ink.fg.with-alpha(0.102);
                             Text { text: "↵"; color: root.pal.text; font-size: 12px; font-weight: 700; }
                         }
                         ata2 := TouchArea { clicked => { root.action(root.sel, j); } }
@@ -469,7 +469,7 @@ export component StartPanel inherits Rectangle {
                     Rectangle {
                         width: max(22px, kt.preferred-width + 12px);
                         border-radius: 6px;
-                        background: #ffffff16;
+                        background: Ink.fg.with-alpha(0.086);
                         kt := Text { text: h.k; color: root.pal.text; font-size: 11px; font-weight: 700; }
                     }
                     if h.t != "": Text {
@@ -494,7 +494,7 @@ export component StartPanel inherits Rectangle {
                 width: back.preferred-width;
                 height: 26px;
                 border-radius: 8px;
-                background: bta.has-hover ? #ffffff12 : transparent;
+                background: bta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                 back := HorizontalLayout {
                     padding-left: 4px;
                     padding-right: 8px;
@@ -529,7 +529,7 @@ export component StartPanel inherits Rectangle {
                     width: parent.width;
                     height: 40px;
                     border-radius: 10px;
-                    background: ata.has-hover ? #ffffff12 : transparent;
+                    background: ata.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
                     AppIcon {
                         x: 10px;
                         y: 7px;
@@ -562,7 +562,7 @@ export component StartPanel inherits Rectangle {
             width: root.width - 24px;
             height: root.foot-h;
             border-radius: 18px;
-            background: #ffffff0a;
+            background: Ink.fg.with-alpha(0.039);
             Avatar {
                 x: 14px;
                 y: (parent.height - 30px) / 2;

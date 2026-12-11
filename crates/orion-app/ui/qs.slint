@@ -1,5 +1,5 @@
 // Quick settings: what the date/time island turns into when clicked.
-import { Palette, Icon, Gear, WifiIcon, Avatar } from "parts.slint";
+import { Palette, Icon, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
 
 component RoundButton inherits Rectangle {
     in property <bool> on;
@@ -8,7 +8,7 @@ component RoundButton inherits Rectangle {
     width: 34px;
     height: 34px;
     border-radius: 17px;
-    background: root.on ? root.pal.tile-light : ta.has-hover ? #ffffff26 : #ffffff14;
+    background: root.on ? root.pal.tile-light : ta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
     animate background { duration: 140ms; }
     ta := TouchArea { clicked => { root.clicked(); } }
     @children
@@ -28,7 +28,7 @@ component QsTile inherits Rectangle {
     animate background { duration: 180ms; }
     Rectangle {
         border-radius: root.border-radius;
-        background: ta.has-hover ? #ffffff12 : transparent;
+        background: ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
     }
     ta := TouchArea { clicked => { root.toggle(); } }
     Rectangle {
@@ -37,7 +37,7 @@ component QsTile inherits Rectangle {
         width: 32px;
         height: 32px;
         border-radius: 16px;
-        background: root.on ? root.pal.on-tile : #ffffff14;
+        background: root.on ? root.pal.on-tile : Ink.fg.with-alpha(0.078);
         animate background { duration: 180ms; }
         if root.wifi-level >= 0: WifiIcon {
             x: 8px;
@@ -59,7 +59,7 @@ component QsTile inherits Rectangle {
         width: 30px;
         height: 30px;
         border-radius: 15px;
-        background: mta.has-hover ? #ffffff1c : transparent;
+        background: mta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
         Icon {
             x: 7px;
             y: 7px;
@@ -102,7 +102,7 @@ component QsButton inherits Rectangle {
     animate background { duration: 160ms; }
     Rectangle {
         border-radius: root.border-radius;
-        background: ta.has-hover ? #ffffff12 : transparent;
+        background: ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
     }
     Icon {
         x: (parent.width - 16px) / 2;

@@ -18,6 +18,10 @@ pub const REPO: &str = "chamsco/orion";
 /// Exit code that tells the guard "start me again" rather than "I crashed".
 pub const RESTART_CODE: i32 = 75;
 const FILES: [&str; 2] = ["orion.exe", "orion-guard.exe"];
+/// Shipped from 0.12 on; older releases don't have it. The copy next to
+/// orion.exe is the installer: the running helper lives in Program Files and
+/// is refreshed with Settings → Windows → Reinstall.
+const OPTIONAL: [&str; 1] = ["orion-helper.exe"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -137,6 +141,15 @@ pub fn download(rel: &Release) -> bool {
             return false;
         }
     }
+    for name in OPTIONAL {
+        let Some((_, url, size)) = rel.assets.iter().find(|a| a.0.eq_ignore_ascii_case(name)) else { continue };
+        match get_bytes(url) {
+            Ok(bytes) if bytes.len() as u64 == *size && bytes.len() >= 1024 && &bytes[..2] == b"MZ" => {
+                let _ = std::fs::write(dir.join(name), &bytes);
+            }
+            _ => tracing::warn!("update {}: {name} skipped", rel.version),
+        }
+    }
     std::fs::write(dir.join("version"), &rel.version).is_ok()
 }
 
@@ -176,6 +189,16 @@ pub fn install() -> bool {
             return false;
         }
     }
+    for name in OPTIONAL {
+        let new = dir.join(name);
+        if new.is_file() {
+            let cur = here.join(name);
+            let old = here.join(format!("{name}.old"));
+            let _ = std::fs::remove_file(&old);
+            let _ = std::fs::rename(&cur, &old);
+            let _ = std::fs::copy(&new, &cur);
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
     tracing::info!("update installed");
     true
@@ -184,7 +207,7 @@ pub fn install() -> bool {
 /// Remove the `.old` programs left by the last update.
 pub fn cleanup() {
     if let Some(here) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
-        for name in FILES {
+        for name in FILES.iter().chain(OPTIONAL.iter()) {
             let _ = std::fs::remove_file(here.join(format!("{name}.old")));
         }
     }

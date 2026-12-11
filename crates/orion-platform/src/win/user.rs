@@ -59,6 +59,11 @@ pub fn run_as_admin(target: &str) {
     open_verb("runas", target, None);
 }
 
+/// Start a program elevated with arguments (Windows asks first).
+pub fn open_as_admin(target: &str, args: &str) {
+    open_verb("runas", target, Some(args));
+}
+
 /// Open Explorer on the folder of `path`, with it selected.
 pub fn show_in_folder(path: &str) {
     open("explorer.exe", Some(&format!("/select,\"{path}\"")));
@@ -184,4 +189,47 @@ pub fn set_starts_with_windows(on: bool) -> bool {
         let _ = RegCloseKey(key);
         ok
     }
+}
+
+/// Windows' own "app mode": true when apps are set to light.
+pub fn apps_use_light() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let k: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0".encode_utf16().collect();
+    let v: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut data as *mut u32 as *mut _), Some(&mut len)).is_ok() && data == 1
+    }
+}
+
+/// "Windows 11 24H2 (build 26100)", for feedback reports.
+pub fn windows_version() -> String {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let read = |name: &str| -> Option<String> {
+        let k = wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let v = wide(name);
+        let mut buf = [0u16; 128];
+        let mut len = (buf.len() * 2) as u32;
+        unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len)).ok().ok()?;
+        }
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+        Some(String::from_utf16_lossy(&buf[..n]))
+    };
+    let build = read("CurrentBuild").unwrap_or_default();
+    let disp = read("DisplayVersion").unwrap_or_default();
+    let major = if build.parse::<u32>().unwrap_or(0) >= 22000 { "Windows 11" } else { "Windows 10" };
+    format!("{major} {disp} (build {build})").replace("  ", " ")
+}
+
+/// Percent-encode for a URL query value.
+pub fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }

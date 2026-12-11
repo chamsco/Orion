@@ -34,11 +34,19 @@ impl Default for AiConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CalendarConfig {
     /// Secret iCal (.ics) addresses. Treat them like passwords.
     pub links: Vec<String>,
+    /// Minutes before an event that the pill says it is coming; 0 = never.
+    pub heads_up: u32,
+}
+
+impl Default for CalendarConfig {
+    fn default() -> Self {
+        Self { links: Vec::new(), heads_up: 30 }
+    }
 }
 
 /// Bumped when a default changes in a way old files must pick up.
@@ -58,6 +66,9 @@ pub struct ShellConfig {
     pub orion_start: bool,
     /// Alt+Tab opens Orion's window switcher (off in game mode).
     pub alt_tab: bool,
+    /// Use the admin helper so hover, Alt+Tab and the Win key also work
+    /// over admin apps (installed once with a Windows prompt).
+    pub admin_helper: bool,
     /// Look for new versions on GitHub and download them in the background.
     pub auto_update: bool,
     /// Resting the pointer on an island shows a small peek. Off: only a
@@ -114,6 +125,29 @@ pub struct AppearanceConfig {
     pub startup_animation: bool,
     /// How soon a peek opens under the pointer: "quick", "normal", "relaxed".
     pub peek_speed: String,
+    /// How big everything is drawn: "small", "normal", "large", "larger".
+    pub size: String,
+    /// "dark", "light", or "auto" (as Windows shows its apps).
+    pub theme: String,
+    /// How strongly the wallpaper tints the islands: "subtle" or "rich"
+    /// (off is `wallpaper_colors = false`).
+    pub tint: String,
+    /// Frosted glass under the open panels, where Windows allows it.
+    pub glass: bool,
+    /// A frosted strip from edge to edge behind the islands.
+    pub glass_bar: bool,
+}
+
+impl AppearanceConfig {
+    /// The factor every window is drawn at, on top of the screen's own scale.
+    pub fn size_factor(&self) -> f32 {
+        match self.size.as_str() {
+            "small" => 0.9,
+            "large" => 1.12,
+            "larger" => 1.25,
+            _ => 1.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -238,7 +272,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, auto_update: true, peek_on_hover: true, tray_icons: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true }
     }
 }
 impl Default for AppsConfig {
@@ -273,6 +307,11 @@ impl Default for AppearanceConfig {
             spacing: "normal".into(),
             startup_animation: true,
             peek_speed: "normal".into(),
+            size: "normal".into(),
+            theme: "dark".into(),
+            tint: "subtle".into(),
+            glass: true,
+            glass_bar: false,
         }
     }
 }

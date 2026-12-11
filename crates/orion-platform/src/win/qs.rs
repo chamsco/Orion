@@ -180,3 +180,52 @@ pub fn sleep() {
 pub fn power(restart: bool) {
     let _ = std::process::Command::new("shutdown.exe").args([if restart { "/r" } else { "/s" }, "/t", "0"]).spawn();
 }
+
+/// The speaker level as the volume keys change it: (level, muted, changes).
+/// Read ~8 times a second from a cached endpoint, so a key press shows in
+/// the pill at once. No keyboard hook: safe with anti-cheat.
+#[derive(Clone, Copy, Default)]
+pub struct VolumeNow {
+    pub level: f32,
+    pub muted: bool,
+    pub rev: u64,
+}
+
+pub fn watch_volume() -> Arc<Mutex<VolumeNow>> {
+    let out = Arc::new(Mutex::new(VolumeNow::default()));
+    let o = out.clone();
+    let _ = std::thread::Builder::new().name("orion-vol".into()).spawn(move || {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let mut ep: Option<IAudioEndpointVolume> = None;
+        let mut fresh = std::time::Instant::now();
+        let mut last: Option<(u32, bool)> = None;
+        loop {
+            // follow a change of output device
+            if ep.is_none() || fresh.elapsed() > Duration::from_secs(5) {
+                ep = endpoint(eRender);
+                fresh = std::time::Instant::now();
+            }
+            if let Some(e) = ep.as_ref() {
+                let (lv, m) = unsafe { (e.GetMasterVolumeLevelScalar().unwrap_or(0.0), e.GetMute().map(|b| b.as_bool()).unwrap_or(false)) };
+                let key = ((lv * 1000.0).round() as u32, m);
+                if last != Some(key) {
+                    let mut g = o.lock().unwrap();
+                    g.level = lv;
+                    g.muted = m;
+                    // the first reading is not a change
+                    if last.is_some() {
+                        g.rev += 1;
+                    }
+                    last = Some(key);
+                }
+            }
+            if Arc::strong_count(&o) == 1 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
+    });
+    out
+}

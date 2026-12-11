@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+orion-core = { path = "../../crates/orion-core" }
 
 [build-dependencies]
 slint-build = "1.19"

@@ -2,7 +2,7 @@
 // take the keyboard). Claude or ChatGPT with the user's own key. Rust sends
 // the request and fills `turns`; Enter sends, the list follows the end.
 
-import { Icon } from "parts.slint";
+import { Icon, Ink } from "parts.slint";
 import { SetTheme } from "settings.slint";
 
 export struct ChatTurn {
@@ -55,7 +55,7 @@ export component Mascot inherits Rectangle {
             width: parent.width * 0.3;
             height: parent.height * 0.16;
             border-radius: self.height / 2;
-            background: #ffffff55;
+            background: Ink.fg.with-alpha(0.333);
         }
         for e in 2: Rectangle {
             width: root.s * 0.075;
@@ -86,7 +86,7 @@ component SmallButton inherits Rectangle {
     width: 30px;
     height: 30px;
     border-radius: 15px;
-    background: ta.has-hover ? #ffffff1c : #ffffff0c;
+    background: ta.has-hover ? Ink.fg.with-alpha(0.11) : Ink.fg.with-alpha(0.047);
     animate background { duration: 120ms; }
     Icon {
         name: root.icon;
@@ -353,7 +353,7 @@ export component ChatWindow inherits Window {
                                     width: 52px;
                                     height: 20px;
                                     border-radius: 10px;
-                                    background: cta.has-hover ? #ffffff18 : transparent;
+                                    background: cta.has-hover ? Ink.fg.with-alpha(0.094) : transparent;
                                     HorizontalLayout {
                                         padding-left: 6px;
                                         spacing: 4px;
@@ -398,7 +398,7 @@ export component ChatWindow inherits Window {
                 border-radius: 20px;
                 background: #00000038;
                 border-width: 1px;
-                border-color: q.has-focus ? SetTheme.accent.with-alpha(0.55) : #ffffff12;
+                border-color: q.has-focus ? SetTheme.accent.with-alpha(0.55) : Ink.fg.with-alpha(0.071);
                 Icon { x: 14px; y: 13px; width: 14px; height: 14px; name: "search"; tint: SetTheme.muted; }
                 if q.text == "": Text {
                     x: 38px;
@@ -449,7 +449,7 @@ export component ChatWindow inherits Window {
                     for c[i] in root.chats: Rectangle {
                         height: 50px;
                         border-radius: 14px;
-                        background: cta2.has-hover ? #ffffff14 : transparent;
+                        background: cta2.has-hover ? Ink.fg.with-alpha(0.078) : transparent;
                         animate background { duration: 120ms; }
                         Icon { x: 14px; y: 18px; width: 14px; height: 14px; name: "chat"; tint: SetTheme.muted; }
                         Text {
@@ -483,7 +483,7 @@ export component ChatWindow inherits Window {
                             width: 28px;
                             height: 28px;
                             border-radius: 14px;
-                            background: dta.has-hover ? #e0505040 : #ffffff10;
+                            background: dta.has-hover ? #e0505040 : Ink.fg.with-alpha(0.063);
                             Icon { width: 11px; height: 11px; name: "close"; tint: SetTheme.text; }
                             dta := TouchArea { clicked => { root.delete-chat(i); } }
                         }
@@ -502,7 +502,7 @@ export component ChatWindow inherits Window {
             border-radius: 26px;
             background: #00000038;
             border-width: 1px;
-            border-color: input.has-focus ? SetTheme.accent.with-alpha(0.55) : #ffffff12;
+            border-color: input.has-focus ? SetTheme.accent.with-alpha(0.55) : Ink.fg.with-alpha(0.071);
             animate border-color { duration: 140ms; }
             opacity: root.has-key ? 1 : 0.4;
             if input.text == "": Text {
@@ -531,7 +531,7 @@ export component ChatWindow inherits Window {
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
-                background: input.text != "" && !root.busy ? SetTheme.accent : #ffffff14;
+                background: input.text != "" && !root.busy ? SetTheme.accent : Ink.fg.with-alpha(0.078);
                 animate background { duration: 140ms; }
                 Path {
                     width: 14px;

@@ -273,6 +273,7 @@ pub(super) fn open(app: &mut App) {
 pub(super) fn theme(app: &App) {
     let Some(ui) = app.chat.ui.as_ref() else { return };
     let t = &app.theme;
+    ui.global::<Ink>().set_light(app.light);
     let g = ui.global::<SetTheme>();
     g.set_top(color(t.island_top));
     g.set_bottom(color(t.island_bottom));

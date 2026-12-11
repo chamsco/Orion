@@ -3,7 +3,7 @@
 // writes its property and calls `changed()`; Rust reads them all back,
 // saves the config and applies it at once (no Save button).
 
-import { Icon, Avatar } from "parts.slint";
+import { Icon, Avatar, Ink } from "parts.slint";
 
 export struct QuickLinkItem {
     key: string,
@@ -17,8 +17,8 @@ export global SetTheme {
     in-out property <color> bottom: #2b1426;
     in-out property <color> mid: #120c11;
     in-out property <color> panel: #070507;
-    in-out property <color> card: #ffffff0a;
-    in-out property <color> line: #ffffff12;
+    in-out property <color> card: Ink.fg.with-alpha(0.039);
+    in-out property <color> line: Ink.fg.with-alpha(0.071);
     in-out property <color> text: #f2f2f5;
     in-out property <color> muted: #9a9aa6;
     in-out property <color> accent: #e59bd8;
@@ -30,7 +30,7 @@ component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: 11px;
-    background: root.on ? SetTheme.accent : #ffffff24;
+    background: root.on ? SetTheme.accent : Ink.fg.with-alpha(0.141);
     animate background { duration: 140ms; }
     Rectangle {
         width: 16px;
@@ -51,10 +51,40 @@ component Toggle inherits Rectangle {
 }
 
 // One setting: title and a line of help on the left, the control on the right.
+// "Find a setting": the row that was picked glows for a moment and the
+// page scrolls to it.
+export global SetFlash {
+    in-out property <string> title;
+    in-out property <length> y;
+    in-out property <int> n;
+}
+
+export struct FindHit {
+    title: string,
+    page: string,
+    i: int,
+}
+
 component Row inherits Rectangle {
     in property <string> title;
     in property <string> help;
     in property <length> control-w: 40px;
+    property <bool> flashing: SetFlash.title != "" && SetFlash.title == root.title;
+    border-radius: 12px;
+    background: root.flashing ? SetTheme.accent.with-alpha(0.2) : SetTheme.accent.with-alpha(0);
+    animate background { duration: 450ms; easing: ease-out; }
+    init => {
+        if (root.flashing) {
+            SetFlash.y = self.absolute-position.y;
+            SetFlash.n += 1;
+        }
+    }
+    changed flashing => {
+        if (root.flashing) {
+            SetFlash.y = self.absolute-position.y;
+            SetFlash.n += 1;
+        }
+    }
     min-height: root.help == "" ? 44px : max(58px, ht.preferred-height + 42px);
     Text {
         x: 16px;
@@ -162,7 +192,7 @@ component Seg inherits Rectangle {
         width: root.cell;
         height: parent.height - 6px;
         border-radius: 6px;
-        background: #ffffff1c;
+        background: Ink.fg.with-alpha(0.11);
         animate x { duration: 200ms; easing: ease-out-quart; }
     }
     for o[i] in root.options: Rectangle {
@@ -192,7 +222,7 @@ component Button inherits Rectangle {
     callback clicked();
     height: 30px;
     border-radius: 8px;
-    background: root.primary ? (ta.has-hover ? SetTheme.accent.brighter(0.1) : SetTheme.accent) : (ta.has-hover ? #ffffff22 : #ffffff14);
+    background: root.primary ? (ta.has-hover ? SetTheme.accent.brighter(0.1) : SetTheme.accent) : (ta.has-hover ? Ink.fg.with-alpha(0.133) : Ink.fg.with-alpha(0.078));
     animate background { duration: 150ms; }
     if root.busy: HorizontalLayout {
         alignment: center;
@@ -223,7 +253,7 @@ component NavItem inherits Rectangle {
     callback clicked();
     height: 31px;
     border-radius: 8px;
-    background: root.active ? #ffffff14 : ta.has-hover ? #ffffff0a : transparent;
+    background: root.active ? Ink.fg.with-alpha(0.078) : ta.has-hover ? Ink.fg.with-alpha(0.039) : transparent;
     animate background { duration: 180ms; easing: ease-out; }
     Icon {
         x: root.active ? 14px : 12px;
@@ -262,6 +292,35 @@ export component SettingsWindow inherits Window {
     in property <[bool]> page-match: [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
     property <bool> finding: find-input.text != "";
     callback find(string);
+    in property <[FindHit]> hits;
+    // jump to a found setting: open its page, scroll to it, make it glow
+    property <int> flash-n: SetFlash.n;
+    changed flash-n => {
+        flick.content-y = max(min(0px, -(SetFlash.y - flick.absolute-position.y - flick.content-y - 90px)), min(0px, flick.height - flick.content-height));
+    }
+    Timer {
+        interval: 1600ms;
+        running: SetFlash.title != "";
+        triggered => { SetFlash.title = ""; }
+    }
+    // for the preview renderer
+    public function preview-find(q: string) {
+        find-input.text = q;
+    }
+    public function preview-pick(i: int) {
+        root.pick-hit(root.hits[i]);
+    }
+    function pick-hit(h: FindHit) {
+        find-input.text = "";
+        root.find("");
+        if (root.page != h.i) {
+            flick.content-y = 0;
+        }
+        root.page = h.i;
+        SetFlash.title = "";
+        SetFlash.title = h.title;
+        fs.focus();
+    }
     callback closed();
 
     in property <string> version;
@@ -300,6 +359,10 @@ export component SettingsWindow inherits Window {
     in-out property <bool> reserve-top;
     in-out property <bool> orion-start;
     in-out property <bool> alt-tab;
+    in-out property <bool> admin-helper;
+    in property <string> helper-status;
+    callback helper-install();
+    callback helper-remove();
     // Islands
     in-out property <bool> peek-on-hover;
     in-out property <bool> tray-icons;
@@ -310,6 +373,15 @@ export component SettingsWindow inherits Window {
     in-out property <bool> show-wallpaper;
     // Appearance
     in-out property <bool> wallpaper-colors;
+    // 0 small, 1 normal, 2 large, 3 larger
+    in-out property <int> size: 1;
+    // 0 dark, 1 light, 2 automatic
+    in-out property <int> theme-mode;
+    // 0 off (accent only), 1 subtle, 2 rich
+    in-out property <int> wp-tint: 1;
+    in-out property <bool> glass: true;
+    // 0 nothing, 1 frosted glass
+    in-out property <int> glass-bar;
     // 0 automatic, 1 12 hours, 2 24 hours
     in-out property <int> clock-hours;
     in-out property <bool> clock-seconds;
@@ -332,6 +404,11 @@ export component SettingsWindow inherits Window {
     // Help
     property <bool> restore-armed;
     callback restore-defaults();
+    // Send feedback: a card, then a pre-filled GitHub issue in the browser
+    in-out property <bool> fb-open;
+    property <int> fb-kind;
+    property <bool> fb-info: true;
+    callback feedback(int, string, bool);
     callback replay-startup();
     // index into `accents`; -1: a colour set by hand in the file
     in-out property <int> accent;
@@ -354,6 +431,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> focus-presets;
     // calendar links, shown shortened (they are secret addresses)
     in property <[string]> calendars;
+    // index into HEADS_UP: off, 5, 15, 30, 60 minutes
+    in-out property <int> heads-up: 3;
     // Search
     in-out property <int> engine;
     in-out property <[QuickLinkItem]> links;
@@ -496,7 +575,7 @@ export component SettingsWindow inherits Window {
                 border-radius: 10px;
                 background: #00000038;
                 border-width: 1px;
-                border-color: find-input.has-focus ? SetTheme.accent.with-alpha(0.6) : #ffffff10;
+                border-color: find-input.has-focus ? SetTheme.accent.with-alpha(0.6) : Ink.fg.with-alpha(0.063);
                 Icon {
                     x: 11px;
                     name: "search";
@@ -515,7 +594,7 @@ export component SettingsWindow inherits Window {
                     width: 40px;
                     height: 20px;
                     border-radius: 5px;
-                    background: #ffffff12;
+                    background: Ink.fg.with-alpha(0.071);
                     Text {
                         text: "Ctrl F";
                         color: SetTheme.muted;
@@ -532,9 +611,52 @@ export component SettingsWindow inherits Window {
                     color: SetTheme.text;
                     font-size: 12.5px;
                     edited => { root.find(self.text); }
+                    accepted => {
+                        if (root.hits.length > 0) {
+                            root.pick-hit(root.hits[0]);
+                        }
+                    }
                 }
             }
             Rectangle { height: 12px; }
+            // found settings, best first
+            if root.finding && root.hits.length > 0: VerticalLayout {
+                spacing: 2px;
+                for h[hi] in root.hits: Rectangle {
+                    height: 40px;
+                    border-radius: 9px;
+                    background: hta.has-hover || hi == 0 ? Ink.fg.with-alpha(0.08) : transparent;
+                    Text {
+                        x: 12px;
+                        y: 5px;
+                        width: parent.width - 24px;
+                        text: h.title;
+                        color: SetTheme.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 12px;
+                        y: 22px;
+                        text: h.page;
+                        color: SetTheme.muted;
+                        font-size: 11px;
+                    }
+                    hta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pick-hit(h); }
+                    }
+                }
+                Rectangle { height: 10px; }
+            }
+            if root.finding && root.hits.length == 0: Text {
+                text: "No setting matches. Pages that might help are lit below.";
+                color: SetTheme.muted;
+                font-size: 11.5px;
+                wrap: word-wrap;
+            }
+            if root.finding: Rectangle { height: 10px; }
             for o in root.order: VerticalLayout {
                 if o.gap: Rectangle {
                     height: 13px;
@@ -542,7 +664,7 @@ export component SettingsWindow inherits Window {
                         x: 12px;
                         width: parent.width - 24px;
                         height: 1px;
-                        background: #ffffff10;
+                        background: Ink.fg.with-alpha(0.063);
                     }
                 }
                 NavItem {
@@ -566,6 +688,98 @@ export component SettingsWindow inherits Window {
         }
     }
 
+    // Send feedback card
+    Rectangle {
+        visible: root.fb-open;
+        background: #00000070;
+        border-radius: 16px;
+        z: 5;
+        TouchArea { clicked => { root.fb-open = false; } }
+        Rectangle {
+            width: 440px;
+            height: 352px;
+            border-radius: 16px;
+            background: SetTheme.panel;
+            border-width: 1px;
+            border-color: Ink.fg.with-alpha(0.08);
+            TouchArea { }
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: "Send feedback";
+                    color: SetTheme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Seg {
+                    options: ["Bug", "Idea", "Other"];
+                    selected <=> root.fb-kind;
+                }
+                Rectangle {
+                    height: 120px;
+                    border-radius: 10px;
+                    background: #00000038;
+                    border-width: 1px;
+                    border-color: fb-text.has-focus ? SetTheme.accent.with-alpha(0.6) : Ink.fg.with-alpha(0.063);
+                    if fb-text.text == "": Text {
+                        x: 12px;
+                        y: 10px;
+                        text: root.fb-kind == 0 ? "What happened, and what did you expect?" : root.fb-kind == 1 ? "What would you like Orion to do?" : "Tell us anything";
+                        color: SetTheme.muted;
+                        font-size: 12.5px;
+                    }
+                    fb-text := TextInput {
+                        x: 12px;
+                        y: 10px;
+                        width: parent.width - 24px;
+                        height: parent.height - 20px;
+                        wrap: word-wrap;
+                        single-line: false;
+                        color: SetTheme.text;
+                        font-size: 12.5px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Toggle {
+                        on <=> root.fb-info;
+                    }
+                    Text {
+                        text: "Add Orion's version and Windows version";
+                        color: SetTheme.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: "Opens GitHub in your browser. Nothing is sent until you press Submit there (a GitHub account is needed).";
+                    color: SetTheme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        width: 90px;
+                        text: "Cancel";
+                        clicked => { root.fb-open = false; }
+                    }
+                    Button {
+                        width: 170px;
+                        primary: true;
+                        text: "Continue on GitHub";
+                        clicked => {
+                            root.feedback(root.fb-kind, fb-text.text, root.fb-info);
+                            root.fb-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // close
     Rectangle {
         x: parent.width - 48px;
@@ -573,7 +787,7 @@ export component SettingsWindow inherits Window {
         width: 30px;
         height: 30px;
         border-radius: 15px;
-        background: closeta.has-hover ? #ffffff24 : #ffffff12;
+        background: closeta.has-hover ? Ink.fg.with-alpha(0.141) : Ink.fg.with-alpha(0.071);
         z: 2;
         Icon { name: "close"; tint: SetTheme.text; width: 12px; height: 12px; }
         closeta := TouchArea { clicked => { root.shown = false; } }
@@ -644,6 +858,21 @@ export component SettingsWindow inherits Window {
                             width: 110px;
                             text: "Replay";
                             clicked => { root.replay-startup(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Send feedback";
+                        help: "Report a bug or suggest an idea. It opens as an issue on Orion's GitHub page, where you check it and send it.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Feedback";
+                            clicked => {
+                                root.fb-open = true;
+                                fb-text.text = "";
+                                fb-text.focus();
+                            }
                         }
                     }
                     Line { }
@@ -739,11 +968,63 @@ export component SettingsWindow inherits Window {
                 spacing: 18px;
                 Group {
                     Row {
-                        title: "Colours from the wallpaper";
-                        help: "Tint the islands with a dark shade of the wallpaper's main colour.";
+                        title: "Size";
+                        help: "Makes everything bigger or smaller: islands, panels, text, this window.";
+                        control-w: 300px;
+                        Seg {
+                            width: 300px;
+                            options: ["Small", "Normal", "Large", "Larger"];
+                            selected <=> root.size;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Theme";
+                        help: "Automatic follows Windows' app mode.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Dark", "Light", "Automatic"];
+                            selected <=> root.theme-mode;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Frosted glass";
+                        help: "Blur what is behind the islands and panels, like Start.";
                         Toggle {
-                            on <=> root.wallpaper-colors;
+                            on <=> root.glass;
                             toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Behind the bar";
+                        help: "A frosted strip across the top of the screen, under the islands.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Nothing", "Frosted glass"];
+                            selected <=> root.glass-bar;
+                            picked => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    Row {
+                        title: "Wallpaper colour";
+                        help: "Tint the islands with a shade of the wallpaper's main colour. Rich is stronger.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Off", "Subtle", "Rich"];
+                            selected <=> root.wp-tint;
+                            picked => {
+                                root.wallpaper-colors = root.wp-tint != 0;
+                                root.changed();
+                            }
                         }
                     }
                     Line { }
@@ -946,6 +1227,18 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
+                    Line { }
+                    Row {
+                        title: "Heads-up before events";
+                        help: "The pill says what is coming, and again when it starts. Not in game mode or Do not disturb.";
+                        control-w: 300px;
+                        Seg {
+                            width: 300px;
+                            options: ["Off", "5 min", "15 min", "30 min", "1 hour"];
+                            selected <=> root.heads-up;
+                            picked => { root.changed(); }
+                        }
+                    }
                 }
                 Group {
                     title: "Presets, in minutes";
@@ -1011,7 +1304,7 @@ export component SettingsWindow inherits Window {
                             width: 48px;
                             height: 22px;
                             border-radius: 6px;
-                            background: #ffffff14;
+                            background: Ink.fg.with-alpha(0.078);
                             Text { text: l.key; color: SetTheme.text; font-size: 12px; font-weight: 700; }
                         }
                         Text {
@@ -1333,6 +1626,35 @@ export component SettingsWindow inherits Window {
                         Toggle {
                             on <=> root.alt-tab;
                             toggled => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    title: "Admin apps";
+                    Row {
+                        title: "Work over admin apps";
+                        help: "Windows keeps normal programs away from apps run as administrator, so hovering, Alt+Tab and the Windows key can miss them. A small helper with admin rights fixes that. Turning it on asks Windows once; it then starts when you sign in. Its key hook is off in game mode.";
+                        Toggle {
+                            on <=> root.admin-helper;
+                            toggled => {
+                                root.changed();
+                                if (root.admin-helper) {
+                                    root.helper-install();
+                                } else {
+                                    root.helper-remove();
+                                }
+                            }
+                        }
+                    }
+                    if root.admin-helper: Line { }
+                    if root.admin-helper: Row {
+                        title: "Helper";
+                        help: root.helper-status;
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Reinstall";
+                            clicked => { root.helper-install(); }
                         }
                     }
                 }

@@ -242,6 +242,26 @@ fn main() {
     snap("idle-dnd");
     ui.set_quiet(false);
     advance(900);
+
+    // v12: volume keys and a calendar heads-up in the pill
+    ui.set_volume(0.42);
+    ui.set_peek_kind(5);
+    ui.set_peek_title("Volume 42%".into());
+    ui.set_peek_body("".into());
+    ui.set_notif_peek(true);
+    advance(900);
+    snap("volume-keys");
+    ui.set_peek_kind(4);
+    ui.set_peek_title("Design review".into());
+    ui.set_peek_body("In 30 min · 18:30".into());
+    advance(600);
+    snap("heads-up");
+    ui.set_notif_peek(false);
+    ui.set_peek_kind(0);
+    ui.set_peek_title("Red Bull Home Ground WATCH PARTY".into());
+    ui.set_peek_body("Zikzlol".into());
+    advance(900);
+
     let hits = ui.get_hit_rects();
     for r in hits.iter() {
         println!("hit x={:.0} y={:.0} w={:.0} h={:.0}", r.x, r.y, r.w, r.h);
@@ -739,6 +759,47 @@ fn main() {
         snap("alt-tab-closed");
     }
 
+    // v12: light mode (same wallpaper colour), idle and the open panel
+    if only.as_deref().map_or(true, |o| o.starts_with("light")) {
+        let keep = [ui.get_island_top(), ui.get_island_bottom(), ui.get_accent(), ui.get_accent_soft(), ui.get_text_c(), ui.get_muted_c(), ui.get_panel_mid(), ui.get_panel_bottom(), ui.get_card_c(), ui.get_tile_on(), ui.get_tile_light(), ui.get_on_tile()];
+        let th = orion_core::theme::Theme::build(0xe5, 0x9b, 0xd8, true, false);
+        let c = |v: (u8, u8, u8, u8)| slint::Color::from_argb_u8(v.3, v.0, v.1, v.2);
+        ui.set_island_top(c(th.island_top));
+        ui.set_island_bottom(c(th.island_bottom));
+        ui.set_accent(c(th.accent));
+        ui.set_accent_soft(c(th.accent_soft));
+        ui.set_text_c(c(th.text));
+        ui.set_muted_c(c(th.muted));
+        ui.set_panel_mid(c(th.panel_mid));
+        ui.set_panel_bottom(c(th.panel_bottom));
+        ui.set_card_c(c(th.card));
+        ui.set_tile_on(c(th.tile_on));
+        ui.set_tile_light(c(th.tile_light));
+        ui.set_on_tile(c(th.on_tile));
+        ui.global::<Ink>().set_light(true);
+        advance(1500);
+        snap("light-idle");
+        click(pill_c, PointerEventButton::Left);
+        advance(1500);
+        snap("light-open");
+        ui.set_pill_open(false);
+        advance(900);
+        ui.global::<Ink>().set_light(false);
+        ui.set_island_top(keep[0]);
+        ui.set_island_bottom(keep[1]);
+        ui.set_accent(keep[2]);
+        ui.set_accent_soft(keep[3]);
+        ui.set_text_c(keep[4]);
+        ui.set_muted_c(keep[5]);
+        ui.set_panel_mid(keep[6]);
+        ui.set_panel_bottom(keep[7]);
+        ui.set_card_c(keep[8]);
+        ui.set_tile_on(keep[9]);
+        ui.set_tile_light(keep[10]);
+        ui.set_on_tile(keep[11]);
+        advance(1500);
+    }
+
     // settings hanging from the pill
     if only.as_deref().map_or(true, |o| o.starts_with("settings")) {
         ui.set_pill_open(false);
@@ -961,4 +1022,44 @@ fn render_settings(
         let img = image::imageops::crop_imm(&img, 0, 0, bw, (sy as u32 + h + 12).min(ch)).to_image();
         img.save(out.join(format!("settings-{page}.png"))).unwrap();
     }
+    // v12: "Find a setting", the picked row glowing, the feedback card
+    let frame = |name: &str, steps: u32| {
+        for _ in 0..steps {
+            t.set(t.get() + Duration::from_millis(100));
+            slint::platform::update_timers_and_animations();
+            window.request_redraw();
+            let mut b = buf.borrow_mut();
+            window.draw_if_needed(|r| {
+                r.render(&mut b, w as usize);
+            });
+        }
+        let b = buf.borrow();
+        let mut img = image::RgbaImage::from_pixel(w, h, image::Rgba([18, 18, 22, 255]));
+        for y in 0..h {
+            for x in 0..w {
+                let s = b[(y * w + x) as usize];
+                let p = *img.get_pixel(x, y);
+                let a = s.alpha as u32;
+                let mix = |src: u8, dst: u8| (src as u32 + dst as u32 * (255 - a) / 255).min(255) as u8;
+                img.put_pixel(x, y, image::Rgba([mix(s.red, p[0]), mix(s.green, p[1]), mix(s.blue, p[2]), 255]));
+            }
+        }
+        img.save(out.join(format!("{name}.png"))).unwrap();
+    };
+    ui.set_page(0);
+    let hit = |t: &str, p: &str, i: i32| FindHit { title: t.into(), page: p.into(), i };
+    ui.set_hits(slint::ModelRc::new(slint::VecModel::from(vec![
+        hit("Frosted glass", "Appearance", 2),
+        hit("Behind the bar", "Appearance", 2),
+        hit("Theme", "Appearance", 2),
+    ])));
+    ui.invoke_preview_find("glass".into());
+    frame("settings-find", 6);
+    ui.invoke_preview_pick(0);
+    frame("settings-flash", 5);
+    frame("settings-flash-end", 20);
+    ui.set_fb_open(true);
+    ui.set_page(0);
+    frame("settings-feedback", 6);
+    ui.set_fb_open(false);
 }

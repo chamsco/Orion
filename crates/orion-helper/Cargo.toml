@@ -1,0 +1,11 @@
+[package]
+name = "orion-helper"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+orion-platform = { path = "../orion-platform" }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tracing-appender = "0.2"

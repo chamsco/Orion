@@ -16,7 +16,7 @@ use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
 use orion_platform::win::{calendar, keys, lyrics, procmem, tray, update};
-use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
+use orion_platform::win::{game, glass, helper, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{Color, ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode};
@@ -78,6 +78,10 @@ struct Bar {
     prev_fg: Option<RawHwnd>,
     /// A window shown in front while its card in the window peek is hovered.
     looking: Option<apps::Shown>,
+    /// Frosted glass: the strip behind the bar, and what the blur under the
+    /// islands was last set to (on, tint).
+    strip: Option<glass::Strip>,
+    glass_set: Option<(bool, u32)>,
 }
 
 /// Start's lists, filled by a worker thread (shell calls are slow).
@@ -197,6 +201,15 @@ struct App {
     game_ticks: u8,
     theme: Theme,
     wp_key: String,
+    /// The wallpaper's main colour, once read.
+    wp_rgb: Option<(u8, u8, u8)>,
+    /// Light islands right now (the setting, or Windows' app mode on "auto").
+    light: bool,
+    theme_built: bool,
+    /// Blur state last applied to the settings and chat windows.
+    glass_win: (Option<(bool, u32)>, Option<(bool, u32)>),
+    /// Last attempt to start the admin helper's task.
+    helper_try: Option<Instant>,
     wp_next: Instant,
     wp_result: Arc<Mutex<Option<((u8, u8, u8), String)>>>,
     meter: Meter,
@@ -219,6 +232,9 @@ struct App {
     mouse_was_down: bool,
     menu_target: (String, i32),
     qs: QsHandle,
+    /// The speaker level, read fast so the volume keys show in the pill.
+    vol_now: Arc<Mutex<qs::VolumeNow>>,
+    vol_rev: u64,
     /// Volume set by a drag, shown until the device reports it.
     vol_override: Option<(f32, Instant)>,
     launch: Arc<Mutex<Launch>>,
@@ -243,6 +259,8 @@ struct App {
     stash_seen: u64,
     stash_primed: bool,
     my_events: Vec<MyEvent>,
+    /// Calendar heads-ups already shown: (event, start, 1 soon / 2 now).
+    heads_done: HashSet<(String, chrono::NaiveDateTime, u8)>,
     my_rev: u64,
     wp_lib: Arc<Mutex<WpLib>>,
     wp_lib_rev: u64,
@@ -541,6 +559,11 @@ pub fn run() {
         game_ticks: 0,
         theme: Theme::from_accent(r, g, b),
         wp_key: String::new(),
+        wp_rgb: None,
+        light: false,
+        theme_built: false,
+        glass_win: (None, None),
+        helper_try: None,
         wp_next: Instant::now(),
         wp_result: Arc::new(Mutex::new(None)),
         meter: audio::spawn(),
@@ -562,6 +585,8 @@ pub fn run() {
         mouse_was_down: false,
         menu_target: (String::new(), -1),
         qs: qs::spawn(),
+        vol_now: qs::watch_volume(),
+        vol_rev: 0,
         vol_override: None,
         launch,
         launch_rev: 0,
@@ -584,6 +609,7 @@ pub fn run() {
         stash_seen: 0,
         stash_primed: false,
         my_events: load_events(),
+        heads_done: HashSet::new(),
         my_rev: 0,
         wp_lib: Arc::default(),
         wp_lib_rev: 0,
@@ -1182,6 +1208,8 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         start_focused: false,
         prev_fg: None,
         looking: None,
+        strip: None,
+        glass_set: None,
     }
 }
 
@@ -1472,9 +1500,29 @@ fn keyboard(bar: &mut Bar, on: bool) {
 
 /// Install the Windows-key hook only while Orion's Start is wanted and no
 /// game is running (anti-cheat software watches for keyboard hooks).
-fn update_winkey(app: &App) {
-    winkey::set_modes(app.cfg.shell.orion_start, app.cfg.shell.alt_tab);
-    let want = (app.cfg.shell.orion_start || app.cfg.shell.alt_tab) && !app.game;
+fn update_winkey(app: &mut App) {
+    let (win, tab) = (app.cfg.shell.orion_start, app.cfg.shell.alt_tab);
+    let want = (win || tab) && !app.game;
+    if app.cfg.shell.admin_helper {
+        helper::connect_in_background();
+        if helper::connected() {
+            // the helper's hook sees keys in admin apps too; ours would double up
+            if winkey::installed() {
+                winkey::uninstall();
+            }
+            helper::set_hook(want, win, tab);
+            return;
+        }
+        // installed but not running: start its task (no prompt), now and then
+        if helper::is_installed() && app.helper_try.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            app.helper_try = Some(Instant::now());
+            std::thread::spawn(|| {
+                let ok = helper::start_task();
+                tracing::info!("admin helper task start: {ok}");
+            });
+        }
+    }
+    winkey::set_modes(win, tab);
     if want && !winkey::installed() {
         winkey::install();
     } else if !want && winkey::installed() {
@@ -1551,7 +1599,7 @@ fn tick_region(shared: &Shared) {
     }
 
     // The Windows key, tapped alone, toggles Start on the screen with the pointer.
-    if winkey::take_tap() && !app.game {
+    if (winkey::take_tap() | helper::take_tap()) && !app.game {
         let (cx, cy) = user::cursor();
         let on_screen = |b: &&Bar| cx >= b.mon.x && cx < b.mon.x + b.mon.w && cy >= b.mon.y && cy < b.mon.y + b.mon.h;
         if let Some(b) = app.bars.iter().find(on_screen).or(app.bars.first()) {
@@ -2048,7 +2096,29 @@ fn tick_texts(shared: &Shared) {
         });
     }
     app.quiet_was = t.quiet;
-    let qs = app.qs.state.lock().unwrap().clone();
+    let mut qs = app.qs.state.lock().unwrap().clone();
+    let vn = *app.vol_now.lock().unwrap();
+    if vn.rev > 0 {
+        qs.volume = vn.level;
+        qs.muted = vn.muted;
+    }
+    let ours = matches!(app.vol_override, Some((_, until)) if now < until);
+    if vn.rev != app.vol_rev {
+        app.vol_rev = vn.rev;
+        // changed by the volume keys or another app (not our own slider):
+        // the pill shows the level for a moment
+        let qs_open = app.bars.iter().any(|b| b.ui.get_qs_open());
+        if !ours && !qs_open && !app.game && app.alert.as_ref().is_none_or(|a| a.kind == 5) {
+            let pct = (vn.level * 100.0).round() as i32;
+            app.alert = Some(Alert {
+                kind: 5,
+                title: if vn.muted { "Muted".into() } else { format!("Volume {pct}%") },
+                body: String::new(),
+                image: None,
+                until: now + Duration::from_millis(1600),
+            });
+        }
+    }
     t.volume = match app.vol_override {
         Some((v, until)) if now < until => v,
         _ => qs.volume,
@@ -2183,6 +2253,44 @@ fn event_days(events: &[ical::Event], from: chrono::NaiveDate, to: chrono::Naive
         }
     }
     out
+}
+
+/// "In 30 min": the pill says an event is coming, once per event, and again
+/// when it starts. Never in game mode or Do not disturb.
+fn heads_up(app: &mut App, events: &[ical::Event]) {
+    use chrono::Timelike;
+    let lead = app.cfg.calendar.heads_up as i64;
+    if lead == 0 || app.game || app.cfg.panel.do_not_disturb || app.focus.is_some() {
+        return;
+    }
+    let now = chrono::Local::now().naive_local();
+    let soon = now + chrono::Duration::minutes(lead);
+    for o in ical::occurrences(events, now - chrono::Duration::minutes(1), soon + chrono::Duration::minutes(1)) {
+        if o.all_day || o.start < now - chrono::Duration::minutes(1) {
+            continue;
+        }
+        let mins = (o.start - now).num_minutes();
+        // two moments: the heads-up (lead time) and the start itself
+        let stage = if mins <= 0 { 2u8 } else if mins <= lead { 1 } else { continue };
+        let key = (o.uid.clone(), o.start, stage);
+        if app.heads_done.contains(&key) {
+            continue;
+        }
+        // a heads-up after the start would be noise
+        if stage == 1 && app.heads_done.contains(&(o.uid.clone(), o.start, 2)) {
+            continue;
+        }
+        app.heads_done.insert(key);
+        let when = if stage == 2 { "Starting now".to_string() } else { format!("In {} min · {:02}:{:02}", mins.max(1), o.start.hour(), o.start.minute()) };
+        app.alert = Some(Alert { kind: 4, title: o.summary.clone(), body: when, image: None, until: Instant::now() + Duration::from_secs(10) });
+        if stage == 2 {
+            user::chime();
+        }
+        break;
+    }
+    // forget old events
+    let cut = now - chrono::Duration::hours(12);
+    app.heads_done.retain(|k| k.1 > cut);
 }
 
 /// "Up next": what is on now and the next seven days, at most 4.
@@ -2525,6 +2633,7 @@ fn tick_lists(app: &mut App) {
     if (cal_rev, minute) != app.agenda_key {
         app.agenda_key = (cal_rev, minute);
         set_agenda(app, &events);
+        heads_up(app, &events);
     }
     if key != app.cal_key || cal_rev != app.cal_rev {
         app.cal_rev = cal_rev;
@@ -2601,9 +2710,25 @@ fn tick_lists(app: &mut App) {
     }
 }
 
+fn helper_status() -> &'static str {
+    if helper::connected() {
+        "Running. Admin apps work like any other."
+    } else if helper::is_installed() {
+        "Installed, starting… If it stays like this, click Reinstall."
+    } else {
+        "Not installed yet. Click Reinstall and say Yes to Windows."
+    }
+}
+
 /// Show the updater's progress in the settings, and say once when a new
 /// version is ready.
 fn tick_update(app: &mut App) {
+    if let Some(s) = app.settings.as_ref() {
+        let st = helper_status();
+        if s.get_helper_status().as_str() != st {
+            s.set_helper_status(st.into());
+        }
+    }
     app.upd_auto.store(app.cfg.shell.auto_update, std::sync::atomic::Ordering::SeqCst);
     let now = app.upd.lock().unwrap().clone();
     if now == app.upd_seen {
@@ -2645,6 +2770,17 @@ fn tick_slow(shared: &Shared) {
     }
     tray::keep_first();
     update_winkey(app);
+    let want_light = match app.cfg.appearance.theme.as_str() {
+        "light" => true,
+        "auto" => user::apps_use_light(),
+        _ => false,
+    };
+    if !app.theme_built || want_light != app.light {
+        app.theme_built = true;
+        rebuild_theme(app);
+    }
+    apply_size(app);
+    apply_glass(app);
     if app.game {
         return;
     }
@@ -2717,6 +2853,8 @@ fn apply_new_config(app: &mut App, new: Config) {
     // Only a colour change re-reads the wallpaper (slow); other appearance
     // settings (clock, spacing, ...) just update the bars.
     let recolour = new.appearance.wallpaper_colors != app.cfg.appearance.wallpaper_colors || new.appearance.accent != app.cfg.appearance.accent;
+    let retint = new.appearance.theme != app.cfg.appearance.theme || new.appearance.tint != app.cfg.appearance.tint
+        || new.appearance.glass != app.cfg.appearance.glass;
     let new_walls = new.appearance.wallpapers != app.cfg.appearance.wallpapers;
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
@@ -2744,6 +2882,11 @@ fn apply_new_config(app: &mut App, new: Config) {
     } else if new_walls {
         load_wallpapers(app, false);
     }
+    if recolour || retint {
+        rebuild_theme(app);
+    }
+    apply_size(app);
+    apply_glass(app);
 }
 
 fn update_game_mode(app: &mut App) {
@@ -2963,7 +3106,8 @@ fn set_peek_model(app: &mut App, idx: usize, ui: &BarWindow, i: usize) {
 
 /// Keys from the hook: open the switcher, move the selection, pick.
 fn tick_switcher(app: &mut App) {
-    let keys = winkey::take_switch();
+    let mut keys = winkey::take_switch();
+    keys.extend(helper::take_switch());
     // Safety nets: Alt already up (its release was missed), or something
     // else was opened (Start, the pill, a menu): pick and let go.
     if keys.is_empty() {
@@ -2976,7 +3120,7 @@ fn tick_switcher(app: &mut App) {
             let settled = b.switch_at.is_some_and(|t| t.elapsed() > Duration::from_millis(150));
             if other {
                 switch_close(app, i);
-            } else if settled && !winkey::alt_held() {
+            } else if settled && !winkey::alt_held() && !helper::alt_held() {
                 switch_commit(app, i);
             }
         }
@@ -3501,23 +3645,130 @@ fn start_power(app: &mut App, ui: &BarWindow, p: &str) {
     }
 }
 
+/// Colours from the wallpaper (or the accent), dark or light, subtle or rich,
+/// sent to every window.
+fn rebuild_theme(app: &mut App) {
+    let a = &app.cfg.appearance;
+    let (r, g, b) = match (a.wallpaper_colors, app.wp_rgb) {
+        (true, Some(c)) => c,
+        _ => parse_hex_color(&a.accent).unwrap_or((0x8a, 0xb4, 0xff)),
+    };
+    app.light = match a.theme.as_str() {
+        "light" => true,
+        "auto" => user::apps_use_light(),
+        _ => false,
+    };
+    app.theme = Theme::build(r, g, b, app.light, a.tint == "rich");
+    if a.glass {
+        // let the frosted blur show through the islands and panels
+        let t = &mut app.theme;
+        for c in [&mut t.island_top, &mut t.island_bottom] {
+            c.3 = if app.light { 0xd8 } else { 0xe0 };
+        }
+        for c in [&mut t.panel_mid, &mut t.panel_bottom] {
+            c.3 = if app.light { 0xcc } else { 0xd4 };
+        }
+    }
+    for bar in &app.bars {
+        apply_theme(&bar.ui, &app.theme);
+        bar.ui.global::<Ink>().set_light(app.light);
+    }
+    if let Some(ui) = app.settings.as_ref() {
+        settings::theme(ui, app);
+    }
+    chat::theme(app);
+}
+
+/// Size (Small, Normal, Large, Larger): every window is drawn at the
+/// monitor's own scale times the chosen factor, so everything grows together.
+fn apply_size(app: &mut App) {
+    let f = app.cfg.appearance.size_factor();
+    let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+    for bar in &mut app.bars {
+        let want = bar.mon.scale * f;
+        if (bar.ui.window().scale_factor() - want).abs() > 0.001 {
+            bar.ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
+            prepare_bar(bar, reserve, game);
+        }
+    }
+    let Some(base) = app.bars.first().map(|b| b.mon.scale) else { return };
+    let want = base * f;
+    let fit = |w: &slint::Window, lw: f32, lh: f32| {
+        if (w.scale_factor() - want).abs() > 0.001 {
+            w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
+            w.set_size(slint::PhysicalSize::new((lw * want).round() as u32, (lh * want).round() as u32));
+        }
+    };
+    if let Some(ui) = app.settings.as_ref() {
+        fit(ui.window(), 900.0, 664.0);
+    }
+    if let Some(ui) = app.chat.ui.as_ref() {
+        fit(ui.window(), 560.0, 640.0);
+    }
+}
+
+/// The tint laid over the blur: the island colour, mostly see-through.
+fn glass_tint(app: &App, alpha: u8) -> u32 {
+    let (r, g, b, _) = app.theme.panel_mid;
+    ((alpha as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32
+}
+
+/// Frosted glass under the islands and panels (and the settings and chat
+/// windows), and the optional frosted strip behind the whole bar.
+fn apply_glass(app: &mut App) {
+    let on = app.cfg.appearance.glass;
+    let want = (on, glass_tint(app, 0x30));
+    let strip_on = app.cfg.appearance.glass_bar && !app.game;
+    let strip_tint = glass_tint(app, if app.light { 0x60 } else { 0x50 });
+    for bar in &mut app.bars {
+        let Some(h) = bar.hwnd else { continue };
+        if bar.glass_set != Some(want) {
+            bar.glass_set = Some(want);
+            glass::set(h, want.0, want.1);
+        }
+        let (x, y, w, _) = bar.rect;
+        let hgt = (RESERVE_H * bar.scale).round() as i32;
+        if strip_on {
+            match bar.strip.as_mut() {
+                Some(s) => s.update(x, y, w, hgt, strip_tint, Some(h)),
+                None => bar.strip = glass::Strip::new(x, y, w, hgt, strip_tint),
+            }
+        } else {
+            bar.strip = None;
+        }
+    }
+    let set_win = |w: &slint::Window, last: &mut Option<(bool, u32)>| {
+        if let Some(h) = window_hwnd(w) {
+            if *last != Some(want) {
+                *last = Some(want);
+                glass::set(h, want.0, want.1);
+            }
+        }
+    };
+    let (mut a, mut b) = app.glass_win;
+    match app.settings.as_ref() {
+        Some(ui) => set_win(ui.window(), &mut a),
+        None => a = None,
+    }
+    match app.chat.ui.as_ref() {
+        Some(ui) => set_win(ui.window(), &mut b),
+        None => b = None,
+    }
+    app.glass_win = (a, b);
+}
+
 fn update_wallpaper(app: &mut App) {
     if !app.cfg.appearance.wallpaper_colors {
         return;
     }
-    if let Some(((r, g, b), key)) = app.wp_result.lock().unwrap().take() {
+    let got = app.wp_result.lock().unwrap().take();
+    if let Some(((r, g, b), key)) = got {
         if key != app.wp_key {
             app.wp_key = key;
-            app.theme = Theme::from_accent(r, g, b);
+            app.wp_rgb = Some((r, g, b));
             load_wallpapers(app, false);
             tracing::info!("theme from wallpaper colour ({r}, {g}, {b})");
-            for bar in &app.bars {
-                apply_theme(&bar.ui, &app.theme);
-            }
-            if let Some(ui) = app.settings.as_ref() {
-                settings::theme(ui, app);
-            }
-            chat::theme(app);
+            rebuild_theme(app);
         }
     }
     if Instant::now() >= app.wp_next {

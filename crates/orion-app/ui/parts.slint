@@ -96,6 +96,13 @@ export struct Palette {
     bottom: color,
 }
 
+// Light or dark mode: the colour of the faint overlays (hover tints, lines,
+// secondary text) that sit on the islands and panels.
+export global Ink {
+    in-out property <bool> light;
+    out property <color> fg: Ink.light ? #15171d : #ffffff;
+}
+
 // Shared motion: quick, with a little overshoot, like the reference.
 export global Motion {
     out property <duration> fast: 260ms;
@@ -253,7 +260,7 @@ export component IconButton inherits Rectangle {
     width: self.size;
     height: self.size;
     border-radius: self.size / 2;
-    background: ta.has-hover ? #ffffff1c : transparent;
+    background: ta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
     animate background { duration: 120ms; }
     Path {
         viewbox-width: 16;
@@ -271,17 +278,17 @@ export component IconButton inherits Rectangle {
 // Card inside the open panel.
 export component Card inherits Rectangle {
     in property <bool> hoverable: false;
-    in property <color> base: #ffffff0d;
+    in property <color> base: Ink.fg.with-alpha(0.051);
     callback clicked();
     border-radius: 14px;
     // frosted glass: a milky sheet, lighter at the top, with a thin bright
     // rim along the top edge
     background: @linear-gradient(180deg, root.base.with-alpha(min(1, root.base.alpha / 255 * 1.9)) 0%, root.base 100%);
     border-width: 1px;
-    border-color: #ffffff12;
+    border-color: Ink.fg.with-alpha(0.071);
     Rectangle {
         border-radius: root.border-radius;
-        background: root.hoverable && ta.has-hover ? #ffffff12 : transparent;
+        background: root.hoverable && ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
         animate background { duration: 120ms; }
     }
     Rectangle {
@@ -303,7 +310,7 @@ export component Chip inherits Rectangle {
     border-radius: 16px;
     background: ta.has-hover ? @linear-gradient(180deg, #ffffff30 0%, #ffffff1c 100%) : @linear-gradient(180deg, #ffffff20 0%, #ffffff0e 100%);
     border-width: 1px;
-    border-color: #ffffff14;
+    border-color: Ink.fg.with-alpha(0.078);
     animate background { duration: 120ms; }
     HorizontalLayout {
         padding-left: 14px;
