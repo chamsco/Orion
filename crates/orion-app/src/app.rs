@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, procmem};
+use orion_platform::win::{calendar, procmem, tray};
 use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -211,6 +211,9 @@ struct App {
     procmem: procmem::Handle,
     procmem_rev: u64,
     calendar: calendar::Handle,
+    tray_rev: u64,
+    tray_icons: Vec<tray::TrayIcon>,
+    tray_imgs: HashMap<(isize, u32, u64), Image>,
     cal_rev: u64,
     agenda_key: (u64, i64),
     start_icons: HashMap<String, Image>,
@@ -381,6 +384,9 @@ pub fn run() {
         procmem: procmem::spawn(),
         procmem_rev: 0,
         calendar: cal_handle,
+        tray_rev: u64::MAX,
+        tray_icons: Vec::new(),
+        tray_imgs: HashMap::new(),
         cal_rev: 0,
         agenda_key: (u64::MAX, 0),
         start_icons: HashMap::new(),
@@ -423,6 +429,7 @@ pub fn run() {
     }
 
     // Clean shutdown: give the desktop back before exiting.
+    tray::stop();
     {
         let mut a = app.borrow_mut();
         for b in &mut a.bars {
@@ -795,6 +802,24 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
             with_app(&w, |app| {
                 app.cal_offset = if d == 0 { 0 } else { app.cal_offset + d };
             })
+        });
+        let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_tray_click(move |i, kind, x, y| {
+            let Some(ui) = me.upgrade() else { return };
+            let win = ui.window();
+            let (pos, s) = (win.position(), win.scale_factor());
+            let (sx, sy) = (pos.x + (x * s) as i32, pos.y + (y * s) as i32);
+            with_app(&w, |app| {
+                if let Some(icon) = app.tray_icons.get(i as usize) {
+                    let k = match kind.as_str() {
+                        "right" => tray::Click::Right,
+                        "double" => tray::Click::Double,
+                        _ => tray::Click::Left,
+                    };
+                    tray::click(icon, k, sx, sy);
+                }
+            });
         });
     }
     ui.on_weather_clicked(|| {});
@@ -1459,6 +1484,7 @@ fn tick_texts(shared: &Shared) {
     t.timer_done = app.alert.as_ref().is_some_and(|a| a.kind == 2);
     tick_lists(app);
     tick_memory_card(app);
+    tick_tray(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -1590,6 +1616,38 @@ fn set_agenda(app: &App, events: &[ical::Event]) {
     for b in &app.bars {
         b.ui.set_agenda(model.clone());
         b.ui.set_has_calendars(has);
+    }
+}
+
+/// Background: the apps' tray icons, rebuilt when the tray changed.
+fn tick_tray(app: &mut App) {
+    let rev = tray::rev();
+    if rev == app.tray_rev {
+        return;
+    }
+    app.tray_rev = rev;
+    let (_, icons) = tray::snapshot();
+    let mut keep = HashMap::new();
+    let items: Vec<TrayItem> = icons
+        .iter()
+        .map(|i| {
+            let key = (i.owner, i.uid, i.icon_rev);
+            let img = app
+                .tray_imgs
+                .get(&key)
+                .cloned()
+                .or_else(|| i.icon.as_ref().map(|p| rgba_image(p.width, p.height, &p.rgba)));
+            if let Some(im) = &img {
+                keep.insert(key, im.clone());
+            }
+            TrayItem { tip: i.tip.clone().into(), has_icon: img.is_some(), icon: img.unwrap_or_default() }
+        })
+        .collect();
+    app.tray_imgs = keep;
+    app.tray_icons = icons;
+    let model = slint::ModelRc::new(slint::VecModel::from(items));
+    for b in &app.bars {
+        b.ui.set_tray(model.clone());
     }
 }
 
@@ -1782,6 +1840,14 @@ fn tick_slow(shared: &Shared) {
 
     reload_config_if_changed(app);
     update_game_mode(app);
+    if app.cfg.shell.tray_icons != tray::running() {
+        if app.cfg.shell.tray_icons {
+            tray::start();
+        } else {
+            tray::stop();
+        }
+    }
+    tray::keep_first();
     update_winkey(app);
     if app.game {
         return;

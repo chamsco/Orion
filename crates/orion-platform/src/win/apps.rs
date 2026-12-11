@@ -184,7 +184,7 @@ pub fn open_start() {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct IconImage {
     pub width: u32,
     pub height: u32,
@@ -206,8 +206,17 @@ pub fn icon_rgba(exe: &str) -> Option<IconImage> {
         if r == 0 || info.hIcon.is_invalid() {
             return None;
         }
+        let out = hicon_rgba(info.hIcon);
+        let _ = DestroyIcon(info.hIcon);
+        out
+    }
+}
+
+/// An icon handle's pixels as RGBA8 (the handle is left alone).
+pub(crate) fn hicon_rgba(h: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<IconImage> {
+    unsafe {
         let mut ii = ICONINFO::default();
-        let got = GetIconInfo(info.hIcon, &mut ii).is_ok();
+        let got = GetIconInfo(h, &mut ii).is_ok();
         let mut out = None;
         if got && !ii.hbmColor.is_invalid() {
             let mut bm = BITMAP::default();
@@ -252,7 +261,6 @@ pub fn icon_rgba(exe: &str) -> Option<IconImage> {
                 let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
             }
         }
-        let _ = DestroyIcon(info.hIcon);
         out
     }
 }

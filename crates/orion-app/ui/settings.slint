@@ -239,6 +239,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> orion-start;
     // Islands
     in-out property <bool> peek-on-hover;
+    in-out property <bool> tray-icons;
     in-out property <bool> show-memory;
     in-out property <bool> dnd;
     // Appearance
@@ -403,6 +404,15 @@ export component SettingsWindow inherits Window {
                         help: "Resting the pointer on the pill or an app shows a small peek. A click always opens the full card.";
                         Toggle {
                             on <=> root.peek-on-hover;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Background (tray icons)";
+                        help: "Show the apps' tray icons in the home panel. Click, double-click and right-click work as on the Windows taskbar.";
+                        Toggle {
+                            on <=> root.tray-icons;
                             toggled => { root.changed(); }
                         }
                     }

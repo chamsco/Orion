@@ -20,20 +20,30 @@ use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, S
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, CHILDID_SELF,
+    FindWindowExW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, CHILDID_SELF,
     EVENT_OBJECT_SHOW, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 
+/// Explorer's taskbar windows, main one first. Orion's own tray host has the
+/// same class name and is skipped.
 fn tray_windows() -> Vec<HWND> {
     let primary = wide("Shell_TrayWnd");
     let secondary = wide("Shell_SecondaryTrayWnd");
+    let me = std::process::id();
     let mut v = Vec::new();
     unsafe {
-        if let Ok(h) = FindWindowW(PCWSTR(primary.as_ptr()), PCWSTR::null()) {
-            v.push(h);
+        let mut prev: Option<HWND> = None;
+        while let Ok(h) = FindWindowExW(None, prev, PCWSTR(primary.as_ptr()), PCWSTR::null()) {
+            prev = Some(h);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != me {
+                v.push(h);
+                break;
+            }
         }
         let mut prev: Option<HWND> = None;
         while let Ok(h) = FindWindowExW(None, prev, PCWSTR(secondary.as_ptr()), PCWSTR::null()) {

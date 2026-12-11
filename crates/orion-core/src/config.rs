@@ -41,6 +41,8 @@ pub struct ShellConfig {
     /// Resting the pointer on an island shows a small peek. Off: only a
     /// click opens anything.
     pub peek_on_hover: bool,
+    /// Orion hosts the apps' tray icons (Background in the home panel).
+    pub tray_icons: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -191,7 +193,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, peek_on_hover: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, peek_on_hover: true, tray_icons: true }
     }
 }
 impl Default for AppsConfig {

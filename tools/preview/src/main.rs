@@ -266,6 +266,9 @@ fn main() {
         ag("Wed 14:00", "Dentist", false),
     ])));
     ui.set_has_calendars(true);
+    ui.set_tray(slint::ModelRc::new(slint::VecModel::from(
+        [7usize, 6, 3, 9, 1, 8, 4, 2].iter().map(|c| TrayItem { icon: solid(18, 18, colors[*c]), has_icon: true, tip: "Discord".into() }).collect::<Vec<_>>(),
+    )));
 
     // rings on the closed pill: focus, timer, timer nearly done, timer done
     ui.set_focus_active(true);

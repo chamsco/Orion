@@ -67,6 +67,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_reserve_top(cfg.shell.reserve_top);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
+    ui.set_tray_icons(cfg.shell.tray_icons);
     ui.set_show_memory(cfg.appearance.show_memory);
     ui.set_dnd(cfg.panel.do_not_disturb);
     ui.set_wallpaper_colors(cfg.appearance.wallpaper_colors);
@@ -95,6 +96,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.reserve_top = ui.get_reserve_top();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.peek_on_hover = ui.get_peek_on_hover();
+    c.shell.tray_icons = ui.get_tray_icons();
     c.appearance.show_memory = ui.get_show_memory();
     c.panel.do_not_disturb = ui.get_dnd();
     c.appearance.wallpaper_colors = ui.get_wallpaper_colors();

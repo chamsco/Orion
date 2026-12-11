@@ -25,6 +25,13 @@ export struct CalDay {
 }
 
 // An event in the calendar's "Up next" list.
+// An app's tray icon ("Background").
+export struct TrayItem {
+    icon: image,
+    has-icon: bool,
+    tip: string,
+}
+
 export struct AgendaItem {
     when: string,
     title: string,
@@ -357,6 +364,8 @@ export component HomePanel inherits Rectangle {
     in property <[CalDay]> week-days;
     in property <string> today-text;
     in property <[AgendaItem]> agenda;
+    in property <[TrayItem]> tray;
+    callback tray-click(int, string, length, length);
     in property <bool> has-calendars;
     // lists
     in property <[StashItem]> stash;
@@ -646,6 +655,68 @@ export component HomePanel inherits Rectangle {
                     }
                 }
             }
+            // ---- background: the apps' tray icons ----
+            if root.view == 0 && root.tray.length > 0: bgc := Card {
+                property <int> per-row: max(1, floor((self.width - 16px) / 34px));
+                property <int> hot: -1;
+                base: root.pal.card;
+                height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
+                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }
+                Text { x: 30px; y: 9px; text: "Background"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                if bgc.hot >= 0: Text {
+                    x: 110px;
+                    y: 9px;
+                    width: parent.width - 122px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    text: root.tray[bgc.hot].tip;
+                    color: root.pal.text;
+                    font-size: 11.5px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+                for t[i] in root.tray: Rectangle {
+                    x: 8px + mod(i, bgc.per-row) * 34px;
+                    y: 32px + floor(i / bgc.per-row) * 34px;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: tta.has-hover ? #ffffff1a : transparent;
+                    animate background { duration: 100ms; }
+                    if t.has-icon: Image {
+                        width: 18px;
+                        height: 18px;
+                        source: t.icon;
+                        image-fit: contain;
+                    }
+                    if !t.has-icon: Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 4px;
+                        background: root.pal.accent-soft;
+                    }
+                    tta := TouchArea {
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                bgc.hot = i;
+                            } else if (bgc.hot == i) {
+                                bgc.hot = -1;
+                            }
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                                root.tray-click(i, "right", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        clicked => {
+                            root.tray-click(i, "left", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                        double-clicked => {
+                            root.tray-click(i, "double", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+            }
+
             if root.view != 0: HorizontalLayout {
                 height: 26px;
                 alignment: start;

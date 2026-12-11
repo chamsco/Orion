@@ -54,6 +54,9 @@ fn main() {
         log(&format!("starting {}", exe.display()));
         let status = Command::new(&exe).args(&args).env("ORION_GUARDED", "1").status();
         restore();
+        // Orion's tray host is gone: apps put their icons back on Explorer's
+        #[cfg(windows)]
+        orion_platform::win::tray::announce();
         match status {
             Ok(s) if s.success() => {
                 log("orion exited cleanly; guard done");
