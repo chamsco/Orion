@@ -230,6 +230,7 @@ export component BarWindow inherits Window {
     callback start-closed();
     callback start-search(string);
     callback start-launch(string, int);
+    callback start-action(int, int);
     callback start-power(string);
     callback wins-request(int);
     callback win-look(int);
@@ -278,7 +279,7 @@ export component BarWindow inherits Window {
     property <length> apps-pad: 8px;
     property <length> bulge: 10px;   // how far the apps island bulges under a hovered icon
     property <length> panel-w: 380px;
-    property <length> start-w: 560px;
+    property <length> start-w: root.start-query != "" ? 780px : 560px;
     property <length> start-h: max(440px, start-panel.content-h);
     property <length> qs-w: 320px;
     property <length> menu-w: 252px;
@@ -1910,6 +1911,10 @@ export component BarWindow inherits Window {
             }
             power(p) => {
                 root.start-power(p);
+            }
+            action(i, k) => {
+                root.start-action(i, k);
+                root.start-open = false;
             }
             close => {
                 root.start-open = false;

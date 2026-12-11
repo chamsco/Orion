@@ -692,10 +692,12 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
                     for b in &mut app.bars {
                         b.prev_fg = None;
                     }
-                    user::open(&t, None);
+                    open_target(app, &t);
                 }
             })
         });
+        let w = weak.clone();
+        ui.on_start_action(move |i, k| with_app(&w, |app| start_action(app, i as usize, k as usize)));
         let w = weak.clone();
         let me = ui.as_weak();
         ui.on_start_power(move |p| {
@@ -2553,7 +2555,7 @@ fn update_launch(app: &mut App) {
     let cache = &mut app.start_icons;
     let to_app = |cache: &mut HashMap<String, Image>, l: &LaunchItem| {
         let icon = icon_of(cache, &l.target, &l.icon);
-        StartApp { name: l.name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), web: false }
+        StartApp { name: l.name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), web: false, ..Default::default() }
     };
     let pins_src: Vec<&LaunchItem> = if g.pins.is_empty() { g.all.iter().take(18).collect() } else { g.pins.iter().collect() };
     let pinned: Vec<StartApp> = pins_src.iter().map(|l| to_app(cache, l)).collect();
@@ -2618,19 +2620,38 @@ fn start_search(app: &mut App, ui: &BarWindow, q: &str) {
             None
         }
     };
-    let mut hits: Vec<(u8, usize, String, String)> = app
+    struct Hit {
+        rank: u8,
+        len: usize,
+        name: String,
+        target: String,
+        kind: &'static str,
+        detail: String,
+    }
+    let mut hits: Vec<Hit> = app
         .start_all
         .iter()
-        .filter_map(|(name, target)| rank(name).map(|r| (r, name.len(), name.clone(), target.clone())))
+        .filter_map(|(name, target)| rank(name).map(|r| Hit { rank: r, len: name.len(), name: name.clone(), target: target.clone(), kind: "App", detail: String::new() }))
         .collect();
-    hits.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-    hits.truncate(7);
+    hits.sort_by(|a, b| (a.rank, a.len).cmp(&(b.rank, b.len)));
+    hits.truncate(5);
+    // settings of Orion itself
+    let mut sets: Vec<Hit> = SETTING_HITS
+        .iter()
+        .filter_map(|(name, page, help)| {
+            let r = rank(name).or_else(|| help.to_lowercase().contains(&q).then_some(3))?;
+            Some(Hit { rank: r + 5, len: name.len(), name: name.to_string(), target: format!("orion-settings:{page}"), kind: "Setting", detail: help.to_string() })
+        })
+        .collect();
+    sets.sort_by(|a, b| (a.rank, a.len).cmp(&(b.rank, b.len)));
+    hits.extend(sets.into_iter().take(2));
     for (name, target) in &app.start_recent {
         if hits.len() >= 7 {
             break;
         }
         if let Some(r) = rank(name) {
-            hits.push((r + 10, 0, name.clone(), target.clone()));
+            let folder = std::path::Path::new(target).parent().map(|p| p.display().to_string()).unwrap_or_default();
+            hits.push(Hit { rank: r + 10, len: 0, name: name.clone(), target: target.clone(), kind: "File", detail: folder });
         }
     }
     // `key words` searches a quick-link site first; the web always last
@@ -2639,26 +2660,116 @@ fn start_search(app: &mut App, ui: &BarWindow, q: &str) {
         let (key, words) = (key.to_lowercase(), words.trim());
         if let Some(l) = app.cfg.search.quick_links.iter().find(|l| l.key == key) {
             if !words.is_empty() {
-                hits.insert(0, (0, 0, format!("Search {} for \u{201c}{words}\u{201d}", l.name), web(&l.url, words)));
+                let detail = format!("Opens {} in your browser.", l.name);
+                hits.insert(0, Hit { rank: 0, len: 0, name: format!("Search {} for \u{201c}{words}\u{201d}", l.name), target: web(&l.url, words), kind: "Quick link", detail });
             }
         }
     }
     hits.truncate(7);
-    hits.push((
-        99,
-        0,
-        format!("Search {} for \u{201c}{raw}\u{201d}", app.cfg.search.engine_name()),
-        web(app.cfg.search.engine_url(), &raw),
-    ));
+    let engine = app.cfg.search.engine_name();
+    hits.push(Hit {
+        rank: 99,
+        len: 0,
+        name: format!("Search the web for \u{201c}{raw}\u{201d}"),
+        target: web(app.cfg.search.engine_url(), &raw),
+        kind: "Web search",
+        detail: format!("Opens {engine} in your browser."),
+    });
     let items: Vec<StartApp> = hits
         .iter()
-        .map(|(_, _, name, target)| {
-            let icon = app.start_icons.get(target).cloned();
-            StartApp { name: name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), web: target.starts_with("http") }
+        .map(|h| {
+            let icon = app.start_icons.get(&h.target).cloned();
+            let acts: Vec<SharedString> = result_actions(&h.target).iter().map(|a| SharedString::from(*a)).collect();
+            let detail = if h.kind == "App" { app_detail(&h.target) } else { h.detail.clone() };
+            StartApp {
+                name: h.name.clone().into(),
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+                web: h.target.starts_with("http"),
+                kind: h.kind.into(),
+                detail: detail.into(),
+                actions: slint::ModelRc::new(slint::VecModel::from(acts)),
+            }
         })
         .collect();
-    app.start_results = hits.into_iter().map(|h| h.3).collect();
+    app.start_results = hits.into_iter().map(|h| h.target).collect();
     ui.set_start_results(slint::ModelRc::new(slint::VecModel::from(items)));
+}
+
+/// Orion's own settings, findable from Start: (name, page, what it does).
+const SETTING_HITS: [(&str, i32, &str); 20] = [
+    ("Start with Windows", 0, "Open Orion when you sign in."),
+    ("Your name", 0, "Used in the greeting."),
+    ("Replace the Windows taskbar", 0, "Hide it while Orion runs."),
+    ("Keep windows below the bar", 0, "Maximised windows start under the islands."),
+    ("Orion Start", 0, "The Windows key opens Orion's Start."),
+    ("Peek on hover", 1, "Resting the pointer shows a small peek."),
+    ("Background tray icons", 1, "The apps' tray icons in the home panel."),
+    ("Memory island", 1, "RAM use on the left of the bar."),
+    ("Wallpaper pill", 1, "See and change your wallpaper from the bar."),
+    ("Apps shown", 1, "How many recent apps the bar keeps."),
+    ("Do not disturb", 1, "New notifications stay quiet."),
+    ("Colours from the wallpaper", 2, "Tint the islands with the wallpaper's colour."),
+    ("Accent colour", 2, "Colour of the islands and highlights."),
+    ("Home panel layout", 3, "One scrolling list, or tiles."),
+    ("Weather town", 3, "Where the weather is for."),
+    ("Calendars", 3, "Add a calendar's private iCal link."),
+    ("Timer and focus presets", 3, "The minutes offered for timers."),
+    ("Web search engine", 4, "Google, DuckDuckGo, Bing or Brave."),
+    ("Quick links", 4, "Type a key and words to search a site."),
+    ("Game mode", 5, "Hide and stay still while you play."),
+];
+
+/// What the search preview offers for a result; the first is what Enter does.
+fn result_actions(target: &str) -> &'static [&'static str] {
+    if target.starts_with("orion-settings:") {
+        &["Open in settings"]
+    } else if target.starts_with("http") {
+        &["Search", "Copy link"]
+    } else if target.to_lowercase().starts_with("shell:") {
+        &["Open", "Run as administrator"]
+    } else if target.to_lowercase().ends_with(".exe") || target.to_lowercase().ends_with(".lnk") {
+        &["Open", "Run as administrator", "Show in folder"]
+    } else {
+        &["Open", "Show in folder"]
+    }
+}
+
+/// Where an app lives, for the preview: "Microsoft Store app", or its folder.
+fn app_detail(target: &str) -> String {
+    if target.to_lowercase().starts_with("shell:") {
+        return "Microsoft Store app".into();
+    }
+    let p = std::path::Path::new(target);
+    match p.parent() {
+        Some(d) => d.display().to_string(),
+        None => String::new(),
+    }
+}
+
+/// A preview action on result `i` (k indexes `result_actions`).
+fn start_action(app: &mut App, i: usize, k: usize) {
+    let Some(t) = app.start_results.get(i).cloned() else { return };
+    let Some(&act) = result_actions(&t).get(k) else { return };
+    for b in &mut app.bars {
+        b.prev_fg = None;
+    }
+    match act {
+        "Run as administrator" => user::run_as_admin(&t),
+        "Show in folder" => user::show_in_folder(&t),
+        "Copy link" => app.stash.send(stash::Command::Copy(t.clone())),
+        _ => open_target(app, &t),
+    }
+}
+
+/// Open what a Start entry points at: a file, app or address, or one of
+/// Orion's own settings pages.
+fn open_target(app: &mut App, t: &str) {
+    if let Some(page) = t.strip_prefix("orion-settings:") {
+        settings::open(app, page.parse().unwrap_or(0));
+    } else {
+        user::open(t, None);
+    }
 }
 
 /// Lock and sleep act at once; restart and shut down need a second click

@@ -51,12 +51,26 @@ pub fn first_name() -> String {
 /// Open a file, folder, program or URI (e.g. "ms-settings:dateandtime")
 /// the way Explorer would.
 pub fn open(target: &str, args: Option<&str>) {
+    open_verb("open", target, args);
+}
+
+/// Start a program elevated (Windows asks first).
+pub fn run_as_admin(target: &str) {
+    open_verb("runas", target, None);
+}
+
+/// Open Explorer on the folder of `path`, with it selected.
+pub fn show_in_folder(path: &str) {
+    open("explorer.exe", Some(&format!("/select,\"{path}\"")));
+}
+
+fn open_verb(verb: &str, target: &str, args: Option<&str>) {
     let t = wide(target);
     let a = args.map(wide);
     unsafe {
         ShellExecuteW(
             None,
-            PCWSTR(wide("open").as_ptr()),
+            PCWSTR(wide(verb).as_ptr()),
             PCWSTR(t.as_ptr()),
             a.as_ref().map(|v| PCWSTR(v.as_ptr())).unwrap_or(PCWSTR::null()),
             PCWSTR::null(),

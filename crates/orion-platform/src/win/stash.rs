@@ -72,6 +72,8 @@ pub enum Command {
     /// Put an item back on the clipboard (text, picture) or open it (file).
     Use(u64),
     Keep { title: String, body: String, app: String },
+    /// Put some text on the clipboard.
+    Copy(String),
 }
 
 pub struct StashHandle {
@@ -601,6 +603,7 @@ fn command(s: &Shared, c: Command) {
             st.rev += 1;
             s.save(&st);
         }
+        Command::Copy(t) => write_clipboard(s, Some(&t), None),
         Command::Use(id) => {
             let e = s.state.lock().unwrap().items.iter().find(|e| e.id == id).cloned();
             let Some(e) = e else { return };

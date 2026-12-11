@@ -436,7 +436,7 @@ fn main() {
     advance(1600);
 
     // Start
-    let pin = |n: &str, c: [u8; 4]| StartApp { name: n.into(), icon: solid(32, 32, c), has_icon: true, web: false };
+    let pin = |n: &str, c: [u8; 4]| StartApp { name: n.into(), icon: solid(32, 32, c), has_icon: true, web: false, kind: "App".into(), detail: r"C:\Program Files\".into(), actions: slint::ModelRc::new(slint::VecModel::from(vec![SharedString::from("Open"), "Run as administrator".into(), "Show in folder".into()])) };
     let pinned = vec![
         pin("Bloodborne", [80, 20, 30, 255]), pin("Buzz", [220, 200, 40, 255]), pin("Capy", [200, 200, 210, 255]),
         pin("Cauldron", [170, 150, 200, 255]), pin("Chatterino7", [60, 140, 220, 255]), pin("Cursor", [40, 40, 40, 255]),
@@ -460,7 +460,7 @@ fn main() {
         ui.on_start_search(move |q| {
             let q = q.to_lowercase();
             let mut r: Vec<StartApp> = all.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect();
-            r.push(StartApp { name: format!("Search Google for \u{201c}{q}\u{201d}").into(), icon: Image::default(), has_icon: false, web: true });
+            r.push(StartApp { name: format!("Search the web for \u{201c}{q}\u{201d}").into(), icon: Image::default(), has_icon: false, web: true, kind: "Web search".into(), detail: "Opens Google in your browser.".into(), actions: slint::ModelRc::new(slint::VecModel::from(vec![SharedString::from("Search"), "Copy link".into()])) });
             u.unwrap().set_start_results(slint::ModelRc::new(slint::VecModel::from(r)));
         });
     }
