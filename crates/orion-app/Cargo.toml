@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 orion-core = { path = "../orion-core" }
 orion-platform = { path = "../orion-platform" }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -212,6 +212,8 @@ struct App {
     procmem_rev: u64,
     calendar: calendar::Handle,
     tray_rev: u64,
+    my_events: Vec<MyEvent>,
+    my_rev: u64,
     wp_lib: Arc<Mutex<WpLib>>,
     wp_lib_rev: u64,
     wp_paths: Vec<std::path::PathBuf>,
@@ -250,6 +252,34 @@ struct Todo {
 
 fn todo_path() -> std::path::PathBuf {
     orion_platform::state::data_dir().join("todo.json")
+}
+
+/// An event typed into the calendar ("Dentist Friday 3pm").
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct MyEvent {
+    id: i32,
+    title: String,
+    start: chrono::NaiveDateTime,
+    end: chrono::NaiveDateTime,
+    all_day: bool,
+}
+
+fn events_path() -> std::path::PathBuf {
+    orion_platform::state::data_dir().join("events.json")
+}
+
+fn load_events() -> Vec<MyEvent> {
+    std::fs::read(events_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_events(e: &[MyEvent]) {
+    let p = events_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(b) = serde_json::to_vec_pretty(e) {
+        let _ = std::fs::write(p, b);
+    }
 }
 
 fn load_todos() -> Vec<Todo> {
@@ -392,6 +422,8 @@ pub fn run() {
         procmem_rev: 0,
         calendar: cal_handle,
         tray_rev: u64::MAX,
+        my_events: load_events(),
+        my_rev: 0,
         wp_lib: Arc::default(),
         wp_lib_rev: 0,
         wp_paths: Vec::new(),
@@ -834,6 +866,56 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
                         }
                     });
                     app.wp_next = Instant::now() + Duration::from_millis(800);
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_cal_add_event(move |t| {
+            with_app(&w, |app| {
+                let now = chrono::Local::now().naive_local();
+                let hint = match orion_core::quickevent::parse(&t, now) {
+                    Some(q) => {
+                        let id = app.my_events.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+                        let hint = format!("Added {} · {}", q.title, q.start.format("%a %d %b %H:%M"));
+                        app.my_events.push(MyEvent { id, title: q.title, start: q.start, end: q.end, all_day: q.all_day });
+                        app.my_events.retain(|e| e.end > now - chrono::Duration::days(30));
+                        save_events(&app.my_events);
+                        app.my_rev += 1;
+                        hint
+                    }
+                    None => "Try: Dentist Friday 3pm".to_string(),
+                };
+                for b in &app.bars {
+                    b.ui.set_cal_hint(hint.clone().into());
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_cal_remove_event(move |id| {
+            with_app(&w, |app| {
+                app.my_events.retain(|e| e.id != id);
+                save_events(&app.my_events);
+                app.my_rev += 1;
+            })
+        });
+        let w = weak.clone();
+        ui.on_cal_add_link(move |url| {
+            with_app(&w, |app| {
+                let url = url.trim().to_string();
+                let ok = url.starts_with("https://") || url.starts_with("webcal://") || url.starts_with("http://");
+                let hint = if !ok {
+                    "That isn't a calendar link".to_string()
+                } else if app.cfg.calendar.links.contains(&url) {
+                    "Already added".to_string()
+                } else {
+                    let mut new = app.cfg.clone();
+                    new.calendar.links.push(url);
+                    apply_new_config(app, new);
+                    save_config(app);
+                    "Calendar added, syncing…".to_string()
+                };
+                for b in &app.bars {
+                    b.ui.set_cal_hint(hint.clone().into());
                 }
             })
         });
@@ -1464,6 +1546,7 @@ fn tick_texts(shared: &Shared) {
             app.notes_shown = shown;
             for b in &app.bars {
                 b.ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+                b.ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(items.iter().take(2).cloned().collect::<Vec<_>>())));
             }
         }
     }
@@ -1629,11 +1712,7 @@ fn set_agenda(app: &App, events: &[ical::Event]) {
     let now = chrono::Local::now().naive_local();
     let today = now.date();
     let end = (today + chrono::Duration::days(8)).and_time(chrono::NaiveTime::MIN);
-    let items: Vec<AgendaItem> = ical::occurrences(events, now, end)
-        .into_iter()
-        .filter(|o| !(o.all_day && o.end <= now))
-        .take(4)
-        .map(|o| {
+    let item = |o: ical::Occurrence| {
             let on_now = o.start <= now && now < o.end;
             let hm = |t: chrono::NaiveDateTime| format!("{:02}:{:02}", t.hour(), t.minute());
             let day = |d: chrono::NaiveDate| {
@@ -1654,13 +1733,37 @@ fn set_agenda(app: &App, events: &[ical::Event]) {
             } else {
                 format!("{} {}", day(o.start.date()), hm(o.start))
             };
-            AgendaItem { when: when.into(), title: o.summary.into(), now: on_now }
+            let local = o.uid.strip_prefix("local-").and_then(|n| n.parse().ok()).unwrap_or(-1);
+            AgendaItem { when: when.into(), title: o.summary.into(), now: on_now, local }
+    };
+    let items: Vec<AgendaItem> = ical::occurrences(events, now, end)
+        .into_iter()
+        .filter(|o| !(o.all_day && o.end <= now))
+        .take(4)
+        .map(&item)
+        .collect();
+    let t0 = today.and_time(chrono::NaiveTime::MIN);
+    let today_items: Vec<AgendaItem> = ical::occurrences(events, t0, t0 + chrono::Duration::days(1))
+        .into_iter()
+        .map(|o| {
+            let past = o.end <= now && !o.all_day;
+            let mut a = item(o.clone());
+            // today's list says the time only
+            if !a.now {
+                a.when = if o.all_day { "All day".into() } else { format!("{:02}:{:02}", o.start.hour(), o.start.minute()).into() };
+            }
+            if past {
+                a.when = format!("{} ✓", a.when).into();
+            }
+            a
         })
         .collect();
     let model = slint::ModelRc::new(slint::VecModel::from(items));
+    let today_model = slint::ModelRc::new(slint::VecModel::from(today_items));
     let has = !app.cfg.calendar.links.is_empty();
     for b in &app.bars {
         b.ui.set_agenda(model.clone());
+        b.ui.set_today_items(today_model.clone());
         b.ui.set_has_calendars(has);
     }
 }
@@ -1891,9 +1994,12 @@ fn tick_lists(app: &mut App) {
     let today = chrono::Local::now().date_naive();
     let key = (today.year(), today.month(), today.day(), app.cal_offset);
     let minute = chrono::Local::now().naive_local().and_utc().timestamp() / 60;
-    let cal_rev = app.calendar.lock().unwrap().rev;
+    let cal_rev = app.calendar.lock().unwrap().rev.wrapping_add(app.my_rev << 32);
     let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev;
-    let events = if need { app.calendar.lock().unwrap().events.clone() } else { Vec::new() };
+    let mut events = if need { app.calendar.lock().unwrap().events.clone() } else { Vec::new() };
+    if need {
+        events.extend(app.my_events.iter().map(|e| ical::Event::single(&format!("local-{}", e.id), &e.title, e.start, e.end, e.all_day)));
+    }
     if (cal_rev, minute) != app.agenda_key {
         app.agenda_key = (cal_rev, minute);
         set_agenda(app, &events);

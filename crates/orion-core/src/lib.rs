@@ -2,6 +2,7 @@
 //! so everything here is unit-tested on any OS.
 pub mod config;
 pub mod ical;
+pub mod quickevent;
 pub mod layout;
 pub mod pill;
 pub mod theme;

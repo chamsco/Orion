@@ -36,6 +36,8 @@ export struct AgendaItem {
     when: string,
     title: string,
     now: bool,
+    // an event you typed in (can be removed), else -1
+    local: int,
 }
 
 component SectionHead inherits Rectangle {
@@ -43,8 +45,27 @@ component SectionHead inherits Rectangle {
     in property <string> title;
     in property <string> note;
     in property <string> action;
+    // a click on the title opens the section on its own
+    in property <bool> opens;
     callback act();
+    callback open();
     height: 24px;
+    if root.opens: Rectangle {
+        x: 0;
+        width: t.preferred-width + 30px + nt.preferred-width;
+        border-radius: 8px;
+        background: hta.has-hover ? #ffffff10 : transparent;
+        Icon {
+            x: parent.width - 18px;
+            y: (parent.height - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            name: "chev-right";
+            tint: root.pal.muted;
+            stroke-w: 1.8px;
+        }
+        hta := TouchArea { clicked => { root.open(); } }
+    }
     Text {
         x: 4px;
         text: root.title;
@@ -53,7 +74,7 @@ component SectionHead inherits Rectangle {
         font-weight: 700;
         vertical-alignment: center;
     }
-    Text {
+    nt := Text {
         x: 4px + t.preferred-width + 8px;
         text: root.note;
         color: root.pal.muted;
@@ -372,6 +393,14 @@ export component HomePanel inherits Rectangle {
     in property <[TodoItem]> todos;
     in property <int> todo-left;
     in property <[NotifItem]> notifs;
+    // the latest two, for the list
+    in property <[NotifItem]> notifs-top;
+    // today's events in the calendar view; `local` ones can be removed
+    in property <[AgendaItem]> today-items;
+    in property <string> cal-hint;
+    callback cal-add-event(string);
+    callback cal-remove-event(int);
+    callback cal-add-link(string);
     in property <bool> notif-denied;
     in property <string> cal-title;
     in property <[string]> cal-weekdays;
@@ -403,10 +432,13 @@ export component HomePanel inherits Rectangle {
     // The to-do box has the keyboard (the window must take focus).
     out property <bool> typing: root.todo-typing;
     in-out property <bool> todo-typing;
-    property <bool> sec-stash: root.tiles ? root.view == 3 : root.show-stash;
-    property <bool> sec-todo: root.tiles ? root.view == 4 : root.show-todo;
-    property <bool> sec-notifs: root.tiles ? root.view == 5 : root.show-notifs;
-    property <bool> sec-cal: root.tiles ? root.view == 6 : root.show-cal;
+    // the long list (view 0) shows each section short; a section's own view
+    // (3 stash, 4 to-do, 5 notifications, 6 calendar) shows all of it
+    property <bool> compact: !root.tiles && root.view == 0;
+    property <bool> sec-stash: root.view == 3 || (root.compact && root.show-stash);
+    property <bool> sec-todo: root.view == 4 || (root.compact && root.show-todo);
+    property <bool> sec-notifs: root.view == 5 || (root.compact && root.show-notifs);
+    property <bool> sec-cal: root.view == 6 || (root.compact && root.show-cal);
     changed view => { root.todo-typing = false; }
     changed tiles => { root.view = 0; }
 
@@ -503,7 +535,7 @@ export component HomePanel inherits Rectangle {
             }
 
             // ---- now playing ----
-            if root.has-media && root.show-media && (!root.tiles || root.view < 3): Rectangle {
+            if root.has-media && root.show-media && root.view < 3: Rectangle {
                 height: 72px;
                 border-radius: 16px;
                 background: root.pal.card;
@@ -941,6 +973,8 @@ export component HomePanel inherits Rectangle {
                     title: "Stash";
                     note: root.stash.length > 0 ? "" + root.stash.length : "";
                     action: root.stash.length > 0 ? "Clear" : "";
+                    opens: root.compact && root.stash.length > 0;
+                    open => { root.view = 3; }
                     act => { root.stash-clear(); }
                 }
                 if root.stash.length == 0: Text {
@@ -950,7 +984,21 @@ export component HomePanel inherits Rectangle {
                     font-weight: 600;
                     wrap: word-wrap;
                 }
-                if root.stash.length > 0: Flickable {
+                // its own view: everything, in rows
+                if root.view == 3 && root.stash.length > 0: Rectangle {
+                    property <length> cw: (self.width - 3 * 8px) / 4;
+                    height: ceil(root.stash.length / 4) * 86px;
+                    for s[k] in root.stash: StashTile {
+                        x: mod(k, 4) * (parent.cw + 8px);
+                        y: floor(k / 4) * 86px;
+                        width: parent.cw;
+                        pal: root.pal;
+                        it: s;
+                        use => { root.stash-use(k); }
+                        remove => { root.stash-remove(k); }
+                    }
+                }
+                if root.view != 3 && root.stash.length > 0: Flickable {
                     height: 78px;
                     content-width: root.stash.length * 94px - 8px;
                     interactive: true;
@@ -972,6 +1020,8 @@ export component HomePanel inherits Rectangle {
                     pal: root.pal;
                     title: "To-do";
                     note: root.todo-left > 0 ? root.todo-left + " left" : "";
+                    opens: root.compact;
+                    open => { root.view = 4; }
                 }
                 for t[k] in root.todos: Rectangle {
                     height: 30px;
@@ -1064,7 +1114,9 @@ export component HomePanel inherits Rectangle {
                     pal: root.pal;
                     title: "Notifications";
                     note: root.notifs.length > 0 ? "" + root.notifs.length : "";
-                    action: root.notifs.length > 1 ? "Clear all" : "";
+                    action: root.view == 5 && root.notifs.length > 1 ? "Clear all" : "";
+                    opens: root.compact && root.notifs.length > 0;
+                    open => { root.view = 5; }
                     act => { root.notif-clear(); }
                 }
                 if root.notifs.length == 0 && !root.notif-denied: Text {
@@ -1073,12 +1125,24 @@ export component HomePanel inherits Rectangle {
                     font-size: 11.5px;
                     font-weight: 600;
                 }
-                for n[k] in root.notifs: NotifCard {
+                for n[k] in root.view == 5 ? root.notifs : root.notifs-top: NotifCard {
                     pal: root.pal;
                     n: n;
                     open => { root.notif-open(k); }
                     dismiss => { root.notif-dismiss(k); }
                     keep => { root.notif-keep(k); }
+                }
+                if root.view != 5 && root.notifs.length > root.notifs-top.length: Rectangle {
+                    height: 32px;
+                    border-radius: 10px;
+                    background: vta.has-hover ? #ffffff14 : #ffffff0a;
+                    Text {
+                        text: "View all " + root.notifs.length;
+                        color: root.pal.text;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    vta := TouchArea { clicked => { root.view = 5; } }
                 }
                 if root.notif-denied: Card {
                     height: 44px;
@@ -1102,7 +1166,15 @@ export component HomePanel inherits Rectangle {
                 spacing: 10px;
                 Rectangle {
                     height: 26px;
-                    Text {
+                    if root.compact: Rectangle {
+                        x: 0;
+                        width: ctt.preferred-width + 30px;
+                        border-radius: 8px;
+                        background: cta.has-hover ? #ffffff10 : transparent;
+                        Icon { x: parent.width - 18px; y: 7px; width: 12px; height: 12px; name: "chev-right"; tint: root.pal.muted; stroke-w: 1.8px; }
+                        cta := TouchArea { clicked => { root.view = 6; } }
+                    }
+                    ctt := Text {
                         x: 4px;
                         text: root.cal-title;
                         color: root.pal.text;
@@ -1167,8 +1239,132 @@ export component HomePanel inherits Rectangle {
                         }
                     }
                 }
+                // its own view: today, add an event by typing, add a calendar
+                if root.view == 6: VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "  Today";
+                        color: root.pal.muted;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                    }
+                    if root.today-items.length == 0: Text {
+                        text: "  Nothing planned today.";
+                        color: root.pal.muted;
+                        font-size: 12px;
+                    }
+                    for a in root.today-items: Rectangle {
+                        height: 38px;
+                        border-radius: 10px;
+                        background: root.pal.card;
+                        Rectangle {
+                            x: 10px;
+                            y: 9px;
+                            width: 3px;
+                            height: parent.height - 18px;
+                            border-radius: 1.5px;
+                            background: a.now ? root.pal.accent : root.pal.muted.transparentize(0.5);
+                        }
+                        Text {
+                            x: 22px;
+                            width: 96px;
+                            text: a.when;
+                            color: a.now ? root.pal.accent : root.pal.muted;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 122px;
+                            width: parent.width - 160px;
+                            text: a.title;
+                            color: root.pal.text;
+                            font-size: 12.5px;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if a.local >= 0: Rectangle {
+                            x: parent.width - 32px;
+                            y: 8px;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: rta.has-hover ? #ffffff26 : transparent;
+                            Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
+                            rta := TouchArea { clicked => { root.cal-remove-event(a.local); } }
+                        }
+                    }
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 11px;
+                        background: ev-in.has-focus ? #ffffff14 : #ffffff0a;
+                        Icon { x: 10px; y: 10px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
+                        if ev-in.text == "": Text {
+                            x: 34px;
+                            text: "Add: Dentist Friday 3pm";
+                            color: root.pal.muted;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        ev-in := TextInput {
+                            x: 34px;
+                            width: parent.width - 44px;
+                            color: root.pal.text;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            single-line: true;
+                            changed has-focus => { root.todo-typing = self.has-focus; }
+                            accepted => {
+                                if (self.text != "") {
+                                    root.cal-add-event(self.text);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                    }
+                    if root.cal-hint != "": Text {
+                        text: "  " + root.cal-hint;
+                        color: root.pal.muted;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 11px;
+                        background: link-in.has-focus ? #ffffff14 : #ffffff0a;
+                        Icon { x: 10px; y: 10px; name: "calendar"; tint: root.pal.muted; stroke-w: 1.5px; }
+                        if link-in.text == "": Text {
+                            x: 34px;
+                            text: "Paste a calendar's private link (.ics), then Enter";
+                            color: root.pal.muted;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        link-in := TextInput {
+                            x: 34px;
+                            width: parent.width - 44px;
+                            color: root.pal.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            single-line: true;
+                            changed has-focus => { root.todo-typing = self.has-focus; }
+                            accepted => {
+                                if (self.text != "") {
+                                    root.cal-add-link(self.text);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
                 // what comes next (today and the next days)
-                if root.agenda.length > 0: VerticalLayout {
+                if root.view != 6 && root.agenda.length > 0: VerticalLayout {
                     spacing: 6px;
                     Text {
                         text: "  Up next";
@@ -1210,7 +1406,7 @@ export component HomePanel inherits Rectangle {
                         }
                     }
                 }
-                if root.agenda.length == 0 && root.has-calendars: Text {
+                if root.view != 6 && root.agenda.length == 0 && root.has-calendars: Text {
                     text: "  Nothing in the next 7 days.";
                     color: root.pal.muted;
                     font-size: 12px;

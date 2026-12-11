@@ -39,10 +39,18 @@ enum Freq {
 /// One occurrence, in local time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Occurrence {
+    pub uid: String,
     pub summary: String,
     pub start: NaiveDateTime,
     pub end: NaiveDateTime,
     pub all_day: bool,
+}
+
+impl Event {
+    /// A one-off event (typed in by hand).
+    pub fn single(uid: &str, summary: &str, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Self {
+        Event { summary: summary.into(), start, end, all_day, rule: None, exdates: Vec::new(), uid: uid.into(), recurrence_id: None }
+    }
 }
 
 /// Lines with folded continuations joined.
@@ -228,7 +236,7 @@ pub fn occurrences(events: &[Event], from: NaiveDateTime, to: NaiveDateTime) -> 
             let end = s + len;
             let end_cmp = if end == s { s + Duration::minutes(1) } else { end };
             if end_cmp > from && s < to {
-                out.push(Occurrence { summary: e.summary.clone(), start: s, end, all_day: e.all_day });
+                out.push(Occurrence { uid: e.uid.clone(), summary: e.summary.clone(), start: s, end, all_day: e.all_day });
             }
         };
         let Some(r) = &e.rule else {

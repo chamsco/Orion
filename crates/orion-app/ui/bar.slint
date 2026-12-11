@@ -148,6 +148,12 @@ export component BarWindow inherits Window {
     in property <[CalDay]> week-days;
     in property <string> today-text;
     in property <[AgendaItem]> agenda;
+    in property <[AgendaItem]> today-items;
+    in property <string> cal-hint;
+    in property <[NotifItem]> notifs-top;
+    callback cal-add-event(string);
+    callback cal-remove-event(int);
+    callback cal-add-link(string);
     in property <[TrayItem]> tray;
     callback tray-click(int, string, length, length);
     in property <bool> has-calendars;
@@ -1698,6 +1704,12 @@ export component BarWindow inherits Window {
                 cal-weekdays: root.cal-weekdays;
                 cal-days: root.cal-days;
                 agenda: root.agenda;
+                today-items: root.today-items;
+                cal-hint: root.cal-hint;
+                notifs-top: root.notifs-top;
+                cal-add-event(t) => { root.cal-add-event(t); }
+                cal-remove-event(i) => { root.cal-remove-event(i); }
+                cal-add-link(t) => { root.cal-add-link(t); }
                 tray: root.tray;
                 tray-click(i, k, x, y) => { root.tray-click(i, k, x, y); }
                 has-calendars: root.has-calendars;

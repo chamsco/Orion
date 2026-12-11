@@ -111,7 +111,16 @@ fn main() {
             logo: Image::default(),
             has_logo: false,
         },
+        NotifItem {
+            app: "Discord".into(),
+            title: "Léo".into(),
+            body: "ranked at 22:30?".into(),
+            ago: "5 min".into(),
+            logo: Image::default(),
+            has_logo: false,
+        },
     ];
+    ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(notifs.iter().take(2).cloned().collect::<Vec<_>>())));
     ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(notifs)));
     {
         let u = ui.as_weak();
@@ -259,13 +268,14 @@ fn main() {
         })
         .collect();
     ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days)));
-    let ag = |w: &str, t: &str, now: bool| AgendaItem { when: w.into(), title: t.into(), now };
+    let ag = |w: &str, t: &str, now: bool| AgendaItem { when: w.into(), title: t.into(), now, local: if now { 0 } else { -1 } };
     ui.set_agenda(slint::ModelRc::new(slint::VecModel::from(vec![
         ag("Now · 22:30", "Ranked with Léo", true),
         ag("Mon 09:30", "Stand-up, team", false),
         ag("Wed 14:00", "Dentist", false),
     ])));
     ui.set_has_calendars(true);
+    ui.set_today_items(slint::ModelRc::new(slint::VecModel::from(vec![ag("Now · 22:30", "Ranked with Léo", true), ag("23:30", "Stream", false)])));
     ui.set_tray(slint::ModelRc::new(slint::VecModel::from(
         [7usize, 6, 3, 9, 1, 8, 4, 2].iter().map(|c| TrayItem { icon: solid(18, 18, colors[*c]), has_icon: true, tip: "Discord".into() }).collect::<Vec<_>>(),
     )));
@@ -351,6 +361,17 @@ fn main() {
     snap("warm-stash");
     advance(1200);
     snap("open-tiles-stash");
+    ui.set_home_tiles(false);
+    snap("warm-list");
+    advance(300);
+    for (v, name) in [(3, "open-view-stash"), (5, "open-view-notifs"), (6, "open-view-cal")] {
+        ui.set_panel_view(v);
+        snap(&format!("warm-{name}"));
+        advance(1200);
+        snap(name);
+    }
+    ui.set_panel_view(0);
+    ui.set_home_tiles(true);
     println!("stash h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
     advance(1500);
     println!("stash h later = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
