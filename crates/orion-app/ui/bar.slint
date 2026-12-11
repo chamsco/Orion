@@ -320,17 +320,20 @@ export component BarWindow inherits Window {
     }
     // a standing liquid waist between two islands side by side (x1: right
     // edge of the left one, x2: left edge of the right one)
-    pure function bridge(x1: float, x2: float, cy: float) -> string {
+    // Only when they come within `reach` px (the pill growing or sliding
+    // into its neighbour); the closer, the thicker, always slim.
+    pure function bridge(x1: float, x2: float, cy: float, reach: float) -> string {
         let gap = x2 - x1;
-        if (gap < 1 || gap > 26) {
+        if (gap >= reach || reach <= 0) {
             return "M 0 0 Z";
         }
-        let hh = 9;
-        let waist = 6;
+        let k = 1 - max(0, gap) / reach;
+        // half thickness in the middle, and where it meets each island
+        let w = 0.6 + 2.6 * k;
+        let hh = 4 + 4 * k;
         let m = (x1 + x2) / 2;
-        let c = hh - waist;
-        return "M " + (x1 - 6) + " " + (cy - hh) + " Q " + m + " " + (cy + c - waist / 2 + 3) + " " + (x2 + 6) + " " + (cy - hh)
-            + " L " + (x2 + 6) + " " + (cy + hh) + " Q " + m + " " + (cy - c + waist / 2 - 3) + " " + (x1 - 6) + " " + (cy + hh) + " Z";
+        return "M " + (x1 - 5) + " " + (cy - hh) + " Q " + m + " " + (cy - 2 * w + hh) + " " + (x2 + 5) + " " + (cy - hh)
+            + " L " + (x2 + 5) + " " + (cy + hh) + " Q " + m + " " + (cy + 2 * w - hh) + " " + (x1 - 5) + " " + (cy + hh) + " Z";
     }
     // a liquid neck between two shapes facing each other (x1: right edge
     // of the left one, x2: left edge of the right one)
@@ -458,8 +461,11 @@ export component BarWindow inherits Window {
     property <length> pill-r-t: root.start-open || root.pill-open ? 26px : root.peek ? 22px : root.ph / 2;
     // The whole row is centred (at rest): the pill sits off-centre by half the
     // difference between what hangs on its left and on its right.
-    property <length> left-w: (root.status-visible ? status-row.preferred-width + root.gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
-    property <length> right-w: root.gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px);
+    // date/time, pill and apps sit a few px apart and touch (Oriel-like);
+    // the other islands keep the normal gap
+    property <length> touch-gap: 5px;
+    property <length> left-w: (root.status-visible ? status-row.preferred-width + root.touch-gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
+    property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px);
     property <length> shift-t: (root.left-w - root.right-w) / 2;
     property <length> shift: root.shift-t;
     animate shift { duration: 340ms; easing: spring(0.3); }
@@ -469,12 +475,12 @@ export component BarWindow inherits Window {
     property <length> status-w-t: root.qs-open ? root.qs-w - (root.qs-squash ? 26px : 0px) : root.status-visible ? status-row.preferred-width : 0px;
     property <length> status-h-t: root.qs-open ? qs.content-h - (root.qs-squash ? 16px : 0px) : root.ih;
     property <length> status-r-t: root.qs-open ? 24px : root.ih / 2;
-    property <length> status-x-t: root.pill-x-t - (root.status-visible ? root.gap : 0px) - root.status-w-t;
+    property <length> status-x-t: root.pill-x-t - (root.status-visible ? root.touch-gap : 0px) - root.status-w-t;
     property <bool> mem-shown: root.mem-visible && !root.qs-open;
     property <length> mem-w-t: root.mem-shown ? mem-row.preferred-width : 0px;
     property <length> mem-x-t: root.status-x-t - (root.mem-shown ? root.gap : 0px) - root.mem-w-t;
     property <length> apps-w-t: root.apps-pad * 2 + (root.apps.length + 1) * root.cell;
-    property <length> apps-x-t: root.pill-x-t + root.pill-w-t + root.gap;
+    property <length> apps-x-t: root.pill-x-t + root.pill-w-t + root.touch-gap;
     property <length> bump-cx-t: root.apps-x-t + root.apps-pad + root.apps-hover-i * root.cell + root.cell / 2;
     property <string> tip-text: root.apps-hover-i == 0 ? "Start" : root.apps-hover-i > 0 ? root.apps[root.apps-hover-i - 1].title : "";
     property <length> tip-w: min(260px, tip-label.preferred-width + 20px);
@@ -502,8 +508,8 @@ export component BarWindow inherits Window {
         { x: root.wp-x-t, y: root.top, w: root.wp-shown ? root.wp-w : 0px, h: root.ih, r: root.ih / 2 },
         { x: root.wp-card-x-t, y: root.top + root.ih - 2px, w: root.wp-card > 0 && root.wp-shown ? root.wp-card-w-t : 0px, h: root.wp-card-h-t + 12px + 8px + root.jg, r: 20px },
         { x: root.switch-x-t, y: root.switch-y-t - 12px, w: root.switch-open ? root.switch-w : 0px, h: root.switch-h + 12px, r: 24px },
-        { x: root.status-x-t + root.status-w-t - 8px, y: root.top + 5px, w: root.status-visible && root.st-shown ? root.gap + 16px : 0px, h: 20px, r: 0px },
-        { x: 0px, y: 0px, w: 0px, h: 0px, r: 0px },
+        { x: status.x + status.width - 6px, y: root.top + 7px, w: root.status-visible && pill.x - status.x - status.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
+        { x: pill.x + pill.width - 6px, y: root.top + 7px, w: !root.pill-open && !root.start-open && apps.x - pill.x - pill.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
         { x: root.set-x, y: root.top + root.ih - 3px, w: root.settings-open ? root.set-w : 0px, h: root.set-y - root.top - root.ih + 8px, r: 0px },
         { x: root.st-card-x-t, y: root.top + root.ih - 4px, w: root.st-shown ? root.st-card-w : 0px, h: root.st-card-h + 4px + root.jg, r: 20px },
     ];
@@ -851,22 +857,23 @@ export component BarWindow inherits Window {
         commands: root.neck(n.a, n.b, (root.top + root.ih / 2) / 1px);
         fill: root.island-bottom;
     }
-    // ================= date/time ↔ pill =================
-    // While the date/time peek is open, a thin liquid waist links its island
-    // to the pill (Charles: only then; nothing at rest).
+    // ================= touching: date/time ↔ pill ↔ apps =================
+    // Separate at rest. When the pill moves or grows to within a few px of
+    // a neighbour, a slim liquid waist joins them (Charles's rule).
+    // further apart than this (the pill sliding away), they let go
+    property <float> reach: 9;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
     ]: Path {
-        opacity: root.st-shown ? 1 : 0;
-        animate opacity { duration: root.st-shown ? 220ms : 120ms; }
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && self.opacity > 0;
-        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px);
+        visible: root.boot-done && n.on && !root.pill-open && !root.start-open;
+        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach);
         fill: root.island-bottom;
     }
 
@@ -954,7 +961,7 @@ export component BarWindow inherits Window {
         radius: root.status-r-t;
         // right edge stays against the pill, so it grows to the left
         // (at start-up it leaves the pill as a drop)
-        x: pill.x + 26px - ((root.status-visible ? root.gap : 0px) + 26px) * root.drop1 - self.width;
+        x: pill.x + 26px - ((root.status-visible ? root.touch-gap : 0px) + 26px) * root.drop1 - self.width;
         // Collapse as a shrinking island, not a fading ghost.
         opacity: min(1, self.width / 28px);
         clip: true;
@@ -1866,7 +1873,7 @@ export component BarWindow inherits Window {
         height: root.ih + root.bulge;
         width: 30px + (root.apps-w-t - 30px) * root.grow1;
         visible: root.started;
-        x: pill.x + pill.width - 26px + (root.gap + 26px) * root.drop1;
+        x: pill.x + pill.width - 26px + (root.touch-gap + 26px) * root.drop1;
         animate width { duration: root.boot-done ? 340ms : 0ms; easing: spring(0.3); }
         property <float> bump-c: (root.apps-pad + max(0, root.bulge-i) * root.cell + root.cell / 2) / 1px;
         property <float> bump-b: root.bulge-i >= 0 ? root.bulge / 1px : 0;
