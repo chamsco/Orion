@@ -502,8 +502,8 @@ export component BarWindow inherits Window {
         { x: root.wp-x-t, y: root.top, w: root.wp-shown ? root.wp-w : 0px, h: root.ih, r: root.ih / 2 },
         { x: root.wp-card-x-t, y: root.top + root.ih - 2px, w: root.wp-card > 0 && root.wp-shown ? root.wp-card-w-t : 0px, h: root.wp-card-h-t + 12px + 8px + root.jg, r: 20px },
         { x: root.switch-x-t, y: root.switch-y-t - 12px, w: root.switch-open ? root.switch-w : 0px, h: root.switch-h + 12px, r: 24px },
-        { x: root.status-x-t + root.status-w-t - 8px, y: root.top + 5px, w: root.status-visible ? root.gap + 16px : 0px, h: 20px, r: 0px },
-        { x: root.pill-x-t + root.pill-w-t - 8px, y: root.top + 5px, w: root.pill-open || root.start-open ? 0px : root.gap + 16px, h: 20px, r: 0px },
+        { x: root.status-x-t + root.status-w-t - 8px, y: root.top + 5px, w: root.status-visible && root.st-shown ? root.gap + 16px : 0px, h: 20px, r: 0px },
+        { x: 0px, y: 0px, w: 0px, h: 0px, r: 0px },
         { x: root.set-x, y: root.top + root.ih - 3px, w: root.settings-open ? root.set-w : 0px, h: root.set-y - root.top - root.ih + 8px, r: 0px },
         { x: root.st-card-x-t, y: root.top + root.ih - 4px, w: root.st-shown ? root.st-card-w : 0px, h: root.st-card-h + 4px + root.jg, r: 20px },
     ];
@@ -851,19 +851,21 @@ export component BarWindow inherits Window {
         commands: root.neck(n.a, n.b, (root.top + root.ih / 2) / 1px);
         fill: root.island-bottom;
     }
-    // ================= standing bridges: date/time ↔ pill ↔ apps =================
-    // A thin liquid waist across the gap, so the middle three read as one.
+    // ================= date/time ↔ pill =================
+    // While the date/time peek is open, a thin liquid waist links its island
+    // to the pill (Charles: only then; nothing at rest).
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
     ]: Path {
+        opacity: root.st-shown ? 1 : 0;
+        animate opacity { duration: root.st-shown ? 220ms : 120ms; }
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        visible: root.boot-done && n.on && !root.pill-open && !root.start-open;
+        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && self.opacity > 0;
         commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px);
         fill: root.island-bottom;
     }
