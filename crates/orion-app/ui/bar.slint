@@ -11,10 +11,10 @@
 import { MemApp, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
-import { HomePanel, StashItem, TodoItem, CalDay } from "home.slint";
+import { HomePanel, StashItem, TodoItem, CalDay, AgendaItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem } from "settings.slint";
 export { MemApp } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, SettingsWindow, QuickLinkItem }
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, QuickLinkItem }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -136,6 +136,8 @@ export component BarWindow inherits Window {
     in property <[CalDay]> cal-days;
     in property <[CalDay]> week-days;
     in property <string> today-text;
+    in property <[AgendaItem]> agenda;
+    in property <bool> has-calendars;
     // home panel layout and sections (settings)
     in property <bool> home-tiles;
     in property <bool> show-media: true;
@@ -1493,6 +1495,8 @@ export component BarWindow inherits Window {
                 cal-title: root.cal-title;
                 cal-weekdays: root.cal-weekdays;
                 cal-days: root.cal-days;
+                agenda: root.agenda;
+                has-calendars: root.has-calendars;
                 week-days: root.week-days;
                 today-text: root.today-text;
                 tiles: root.home-tiles;

@@ -21,6 +21,14 @@ export struct CalDay {
     day: int,
     in-month: bool,
     today: bool,
+    has-event: bool,
+}
+
+// An event in the calendar's "Up next" list.
+export struct AgendaItem {
+    when: string,
+    title: string,
+    now: bool,
 }
 
 component SectionHead inherits Rectangle {
@@ -348,6 +356,8 @@ export component HomePanel inherits Rectangle {
     in property <bool> show-cal: true;
     in property <[CalDay]> week-days;
     in property <string> today-text;
+    in property <[AgendaItem]> agenda;
+    in property <bool> has-calendars;
     // lists
     in property <[StashItem]> stash;
     in property <[TodoItem]> todos;
@@ -812,6 +822,17 @@ export component HomePanel inherits Rectangle {
                 hoverable: true;
                 clicked => { root.view = 6; }
                 Text { x: 12px; y: 9px; text: root.today-text; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                if root.agenda.length > 0: Text {
+                    x: parent.width * 0.45;
+                    y: 9px;
+                    width: parent.width * 0.55 - 12px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    text: root.agenda[0].when + " · " + root.agenda[0].title;
+                    color: root.agenda[0].now ? root.pal.accent : root.pal.text;
+                    font-size: 11.5px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
                 property <length> cw: (self.width - 16px) / 7;
                 for w[i] in root.cal-weekdays: Text {
                     x: 8px + i * parent.cw;
@@ -1066,7 +1087,62 @@ export component HomePanel inherits Rectangle {
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
+                        if d.has-event: Rectangle {
+                            y: parent.height - 5px;
+                            width: 4px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: d.today ? root.pal.on-tile : root.pal.accent;
+                        }
                     }
+                }
+                // what comes next (today and the next days)
+                if root.agenda.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "  Up next";
+                        color: root.pal.muted;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                    }
+                    for a in root.agenda: Rectangle {
+                        height: 38px;
+                        border-radius: 10px;
+                        background: root.pal.card;
+                        Rectangle {
+                            x: 10px;
+                            y: 9px;
+                            width: 3px;
+                            height: parent.height - 18px;
+                            border-radius: 1.5px;
+                            background: a.now ? root.pal.accent : root.pal.muted.transparentize(0.5);
+                        }
+                        Text {
+                            x: 22px;
+                            width: 96px;
+                            text: a.when;
+                            color: a.now ? root.pal.accent : root.pal.muted;
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 122px;
+                            width: parent.width - 132px;
+                            text: a.title;
+                            color: root.pal.text;
+                            font-size: 12.5px;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+                if root.agenda.length == 0 && root.has-calendars: Text {
+                    text: "  Nothing in the next 7 days.";
+                    color: root.pal.muted;
+                    font-size: 12px;
                 }
             }
         }

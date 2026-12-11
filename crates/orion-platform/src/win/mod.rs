@@ -2,6 +2,7 @@
 //! and UI wiring live in the app crate.
 pub mod apps;
 pub mod audio;
+pub mod calendar;
 pub mod game;
 pub mod launcher;
 pub mod media;

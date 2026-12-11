@@ -255,10 +255,17 @@ fn main() {
         .map(|i: i32| {
             let d = i; // 0 = Mon 30 Nov
             let (day, in_month) = if d == 0 { (30, false) } else if d <= 31 { (d, true) } else { (d - 31, false) };
-            CalDay { day, in_month, today: in_month && day == 11 }
+            CalDay { day, in_month, today: in_month && day == 11, has_event: in_month && [11, 14, 16, 18].contains(&day) }
         })
         .collect();
     ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days)));
+    let ag = |w: &str, t: &str, now: bool| AgendaItem { when: w.into(), title: t.into(), now };
+    ui.set_agenda(slint::ModelRc::new(slint::VecModel::from(vec![
+        ag("Now · 22:30", "Ranked with Léo", true),
+        ag("Mon 09:30", "Stand-up, team", false),
+        ag("Wed 14:00", "Dentist", false),
+    ])));
+    ui.set_has_calendars(true);
 
     // rings on the closed pill: focus, timer, timer nearly done, timer done
     ui.set_focus_active(true);
@@ -329,7 +336,7 @@ fn main() {
     snap("open-tiles-timer");
     // tiles layout
     ui.set_week_days(slint::ModelRc::new(slint::VecModel::from(
-        (0..7).map(|i| CalDay { day: 7 + i, in_month: true, today: i == 4 }).collect::<Vec<_>>(),
+        (0..7).map(|i| CalDay { day: 7 + i, in_month: true, today: i == 4, has_event: i == 4 }).collect::<Vec<_>>(),
     )));
     ui.set_today_text("Friday, 11 December".into());
     ui.set_home_tiles(true);

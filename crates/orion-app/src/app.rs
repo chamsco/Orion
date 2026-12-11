@@ -1,4 +1,5 @@
 use orion_core::config::{self, parse_hex_color, Config};
+use orion_core::ical;
 use orion_core::layout::{overlay_height, HitRect as Hit, RegionPlanner, RESERVE_H};
 use orion_core::theme::{hsl, rgb_to_hsl, Rgba, Theme};
 use orion_platform::win::apps::{self, IconImage, OpenApp};
@@ -14,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::procmem;
+use orion_platform::win::{calendar, procmem};
 use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -209,6 +210,9 @@ struct App {
     settings: Option<SettingsWindow>,
     procmem: procmem::Handle,
     procmem_rev: u64,
+    calendar: calendar::Handle,
+    cal_rev: u64,
+    agenda_key: (u64, i64),
     start_icons: HashMap<String, Image>,
     armed: Option<(String, Instant)>,
     /// Windows taskbar pins: (exe, name, shortcut, icon).
@@ -296,7 +300,12 @@ pub fn run() {
 
     let path = config::config_path();
     let cfg = Config::load_or_default(&path);
-    tracing::info!("config: {cfg:?}");
+    {
+        // the calendar links are secret: never in the log
+        let mut shown = cfg.clone();
+        shown.calendar.links = shown.calendar.links.iter().map(|_| "<hidden>".to_string()).collect();
+        tracing::info!("config: {shown:?}");
+    }
 
     let (r, g, b) = parse_hex_color(&cfg.appearance.accent).unwrap_or((0x8a, 0xb4, 0xff));
     let hide = cfg.shell.hide_taskbar;
@@ -321,6 +330,7 @@ pub fn run() {
             *p.lock().unwrap() = pic;
         });
     }
+    let cal_handle = calendar::spawn(&cfg.calendar.links);
     let app: Shared = Rc::new(RefCell::new(App {
         cfg_mtime: mtime(&path),
         cfg,
@@ -370,6 +380,9 @@ pub fn run() {
         settings: None,
         procmem: procmem::spawn(),
         procmem_rev: 0,
+        calendar: cal_handle,
+        cal_rev: 0,
+        agenda_key: (u64::MAX, 0),
         start_icons: HashMap::new(),
         armed: None,
         taskbar_pins: Vec::new(),
@@ -980,6 +993,7 @@ fn sync_monitors(shared: &Shared) {
             app.stash_rev = u64::MAX;
             app.todos_dirty = true;
             app.cal_key.3 = i32::MIN;
+            app.agenda_key.0 = u64::MAX;
             app.notes_key.clear();
             app.picture_shown = false;
         } else {
@@ -1521,6 +1535,64 @@ fn tick_texts(shared: &Shared) {
 }
 
 /// Stash, to-do, calendar and the account picture: rebuilt only on change.
+/// Days in [from, to) that have at least one event.
+fn event_days(events: &[ical::Event], from: chrono::NaiveDate, to: chrono::NaiveDate) -> HashSet<chrono::NaiveDate> {
+    let t0 = from.and_time(chrono::NaiveTime::MIN);
+    let t1 = to.and_time(chrono::NaiveTime::MIN);
+    let mut out = HashSet::new();
+    for o in ical::occurrences(events, t0, t1) {
+        let last = if o.end > o.start { (o.end - chrono::Duration::seconds(1)).date() } else { o.start.date() };
+        let mut d = o.start.date().max(from);
+        while d <= last && d < to {
+            out.insert(d);
+            d += chrono::Duration::days(1);
+        }
+    }
+    out
+}
+
+/// "Up next": what is on now and the next seven days, at most 4.
+fn set_agenda(app: &App, events: &[ical::Event]) {
+    use chrono::{Datelike, Timelike};
+    let now = chrono::Local::now().naive_local();
+    let today = now.date();
+    let end = (today + chrono::Duration::days(8)).and_time(chrono::NaiveTime::MIN);
+    let items: Vec<AgendaItem> = ical::occurrences(events, now, end)
+        .into_iter()
+        .filter(|o| !(o.all_day && o.end <= now))
+        .take(4)
+        .map(|o| {
+            let on_now = o.start <= now && now < o.end;
+            let hm = |t: chrono::NaiveDateTime| format!("{:02}:{:02}", t.hour(), t.minute());
+            let day = |d: chrono::NaiveDate| {
+                if d == today {
+                    "Today".to_string()
+                } else if d == today + chrono::Duration::days(1) {
+                    "Tomorrow".to_string()
+                } else {
+                    let w = sysinfo::format_date(d.year(), d.month(), d.day(), "ddd");
+                    let mut c = w.chars();
+                    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                }
+            };
+            let when = if on_now {
+                if o.all_day { "Today".to_string() } else { format!("Now · {}", hm(o.end)) }
+            } else if o.all_day {
+                day(o.start.date())
+            } else {
+                format!("{} {}", day(o.start.date()), hm(o.start))
+            };
+            AgendaItem { when: when.into(), title: o.summary.into(), now: on_now }
+        })
+        .collect();
+    let model = slint::ModelRc::new(slint::VecModel::from(items));
+    let has = !app.cfg.calendar.links.is_empty();
+    for b in &app.bars {
+        b.ui.set_agenda(model.clone());
+        b.ui.set_has_calendars(has);
+    }
+}
+
 /// The memory card's app list: read only while a card is open.
 fn tick_memory_card(app: &mut App) {
     let open = !app.game && app.bars.iter().any(|b| b.ui.get_mem_card() == 2);
@@ -1621,7 +1693,16 @@ fn tick_lists(app: &mut App) {
     use chrono::Datelike;
     let today = chrono::Local::now().date_naive();
     let key = (today.year(), today.month(), today.day(), app.cal_offset);
-    if key != app.cal_key {
+    let minute = chrono::Local::now().naive_local().and_utc().timestamp() / 60;
+    let cal_rev = app.calendar.lock().unwrap().rev;
+    let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev;
+    let events = if need { app.calendar.lock().unwrap().events.clone() } else { Vec::new() };
+    if (cal_rev, minute) != app.agenda_key {
+        app.agenda_key = (cal_rev, minute);
+        set_agenda(app, &events);
+    }
+    if key != app.cal_key || cal_rev != app.cal_rev {
+        app.cal_rev = cal_rev;
         let first_weekday_init = app.cal_key.3 == i32::MIN;
         app.cal_key = key;
         let months = today.year() * 12 + today.month0() as i32 + app.cal_offset;
@@ -1631,10 +1712,12 @@ fn tick_lists(app: &mut App) {
             let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) };
             let len = next.map(|n| (n - first).num_days()).unwrap_or(30);
             let cells = ((lead + len + 6) / 7) * 7;
+            let grid0 = first - chrono::Duration::days(lead);
+            let busy = event_days(&events, grid0, grid0 + chrono::Duration::days(cells));
             let days: Vec<CalDay> = (0..cells)
                 .map(|i| {
                     let d = first + chrono::Duration::days(i - lead);
-                    CalDay { day: d.day() as i32, in_month: d.month() == m, today: d == today }
+                    CalDay { day: d.day() as i32, in_month: d.month() == m, today: d == today, has_event: busy.contains(&d) }
                 })
                 .collect();
             let mut title = sysinfo::format_date(y, m, 1, "MMMM yyyy");
@@ -1650,10 +1733,11 @@ fn tick_lists(app: &mut App) {
                 .collect();
             // this week, for the calendar tile
             let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+            let week_busy = event_days(&events, monday, monday + chrono::Duration::days(7));
             let week: Vec<CalDay> = (0..7)
                 .map(|i| {
                     let d = monday + chrono::Duration::days(i);
-                    CalDay { day: d.day() as i32, in_month: true, today: d == today }
+                    CalDay { day: d.day() as i32, in_month: true, today: d == today, has_event: week_busy.contains(&d) }
                 })
                 .collect();
             let mut today_text = sysinfo::format_date(today.year(), today.month(), today.day(), "dddd d MMMM");
@@ -1773,6 +1857,10 @@ fn apply_new_config(app: &mut App, new: Config) {
         app.apps_key.clear();
     }
     let reserve_changed = new.shell.reserve_top != app.cfg.shell.reserve_top;
+    if new.calendar != app.cfg.calendar {
+        app.calendar.lock().unwrap().links = new.calendar.links.clone();
+        app.agenda_key.0 = u64::MAX;
+    }
     app.cfg = new;
     for b in &app.bars {
         apply_config_to_ui(&b.ui, &app.cfg);

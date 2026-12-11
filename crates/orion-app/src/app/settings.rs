@@ -43,7 +43,23 @@ fn links_model(cfg: &Config) -> slint::ModelRc<QuickLinkItem> {
     ))
 }
 
+/// A calendar link shortened for display: its site and the end of the path,
+/// never the secret part in the middle.
+fn short_link(l: &str) -> String {
+    let rest = l.split_once("://").map(|x| x.1).unwrap_or(l);
+    let host = rest.split('/').next().unwrap_or(rest);
+    let last = rest.rsplit('/').next().unwrap_or("");
+    if last.is_empty() || last == host { host.to_string() } else { format!("{host}/…/{last}") }
+}
+
+fn calendars_model(cfg: &Config) -> slint::ModelRc<SharedString> {
+    slint::ModelRc::new(slint::VecModel::from(
+        cfg.calendar.links.iter().map(|l| SharedString::from(short_link(l))).collect::<Vec<_>>(),
+    ))
+}
+
 fn fill(ui: &SettingsWindow, cfg: &Config) {
+    ui.set_calendars(calendars_model(cfg));
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_start_with_windows(user::starts_with_windows());
     ui.set_name(cfg.appearance.name.clone().into());
@@ -164,6 +180,38 @@ pub(super) fn open(app: &mut App, page: i32) {
                     app.cfg.search.quick_links.remove(i);
                     save_config(app);
                     s.set_links(links_model(&app.cfg));
+                }
+            });
+        });
+        let w = me.clone();
+        let s = ui.as_weak();
+        ui.on_cal_add(move |url| {
+            let Some(s) = s.upgrade() else { return };
+            with_app(&w, |app| {
+                let url = url.trim().to_string();
+                let ok = url.starts_with("https://") || url.starts_with("webcal://") || url.starts_with("http://");
+                if !ok || app.cfg.calendar.links.contains(&url) {
+                    return;
+                }
+                let mut new = app.cfg.clone();
+                new.calendar.links.push(url);
+                apply_new_config(app, new);
+                save_config(app);
+                s.set_calendars(calendars_model(&app.cfg));
+            });
+        });
+        let w = me.clone();
+        let s = ui.as_weak();
+        ui.on_cal_remove(move |i| {
+            let Some(s) = s.upgrade() else { return };
+            with_app(&w, |app| {
+                let i = i as usize;
+                if i < app.cfg.calendar.links.len() {
+                    let mut new = app.cfg.clone();
+                    new.calendar.links.remove(i);
+                    apply_new_config(app, new);
+                    save_config(app);
+                    s.set_calendars(calendars_model(&app.cfg));
                 }
             });
         });

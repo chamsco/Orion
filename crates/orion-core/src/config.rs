@@ -13,6 +13,14 @@ pub struct Config {
     pub weather: WeatherConfig,
     pub panel: PanelConfig,
     pub search: SearchConfig,
+    pub calendar: CalendarConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct CalendarConfig {
+    /// Secret iCal (.ics) addresses. Treat them like passwords.
+    pub links: Vec<String>,
 }
 
 /// Bumped when a default changes in a way old files must pick up.
@@ -177,6 +185,7 @@ impl Default for Config {
             weather: WeatherConfig::default(),
             panel: PanelConfig::default(),
             search: SearchConfig::default(),
+            calendar: CalendarConfig::default(),
         }
     }
 }
