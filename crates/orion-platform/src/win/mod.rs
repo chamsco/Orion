@@ -11,12 +11,14 @@ pub mod overlay;
 pub mod power;
 pub mod qs;
 pub mod shell;
+pub mod stash;
 pub mod sysinfo;
 pub mod taskbar;
 pub mod thumbs;
 pub mod user;
 pub mod wallpaper;
 pub mod weather;
+pub mod winkey;
 
 use windows::Win32::Foundation::HWND;
 

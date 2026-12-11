@@ -105,6 +105,73 @@ pub fn foreground() -> RawHwnd {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
+/// A window brought forward for a look (hovering its card in the window
+/// peek), and how to put it back.
+pub struct Shown {
+    h: RawHwnd,
+    /// It was minimised: its placement, to minimise it again exactly.
+    placement: Option<WINDOWPLACEMENT>,
+    /// The window that was just above it, to restore the Z order.
+    above: RawHwnd,
+}
+
+/// Show a window in front of the others without activating it (no focus
+/// change, no taskbar flash). Minimised windows are shown too, then
+/// minimised again by `put_back`. Window animations are off meanwhile so it
+/// just appears.
+pub fn show_for_look(h: RawHwnd) -> Shown {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let hw = hwnd(h);
+    unsafe {
+        let off = BOOL(1);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as *const _, 4);
+        let above = GetWindow(hw, GW_HWNDPREV).map(|a| a.0 as isize).unwrap_or(0);
+        let mut placement = None;
+        if IsIconic(hw).as_bool() {
+            let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(hw, &mut wp).is_ok() {
+                placement = Some(wp);
+            }
+            let _ = ShowWindow(hw, SW_SHOWNOACTIVATE);
+        }
+        let _ = SetWindowPos(hw, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        Shown { h, placement, above }
+    }
+}
+
+/// Undo `show_for_look`: minimise again, or slide back to its old place in
+/// the Z order.
+pub fn put_back(s: Shown) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let hw = hwnd(s.h);
+    unsafe {
+        if let Some(mut wp) = s.placement {
+            wp.showCmd = SW_SHOWMINNOACTIVE.0 as u32;
+            let _ = SetWindowPlacement(hw, &wp);
+        } else if s.above != 0 && IsWindow(Some(hwnd(s.above))).as_bool() {
+            let _ = SetWindowPos(hw, Some(hwnd(s.above)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        let on = BOOL(0);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4);
+    }
+}
+
+/// Keep a looked-at window where it is (the user clicked it): only turn its
+/// animations back on.
+pub fn keep(s: Shown) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    unsafe {
+        let on = BOOL(0);
+        let _ = DwmSetWindowAttribute(hwnd(s.h), DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as *const _, 4);
+    }
+}
+
+impl Shown {
+    pub fn hwnd(&self) -> RawHwnd {
+        self.h
+    }
+}
+
 /// Open the Windows Start menu (Ctrl+Esc). Only ever called from a click on
 /// the Start button; never while game mode hides the bar.
 pub fn open_start() {

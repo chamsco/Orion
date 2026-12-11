@@ -2968,6 +2968,8 @@ dependencies = [
  "chrono",
  "orion-core",
  "orion-platform",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "tracing",

@@ -34,6 +34,20 @@ pub fn date_text(picture: &str) -> String {
     String::from_utf16_lossy(&buf[..(n as usize - 1)])
 }
 
+/// Any date with a picture string, e.g. (2026, 12, 1, "MMMM yyyy") ->
+/// "décembre 2026".
+pub fn format_date(y: i32, m: u32, d: u32, picture: &str) -> String {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    let st = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, ..Default::default() };
+    let pic = wide(picture);
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), Default::default(), Some(&st), PCWSTR(pic.as_ptr()), Some(&mut buf), PCWSTR::null()) };
+    if n <= 1 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..(n as usize - 1)])
+}
+
 /// Current time with a picture string such as "HH:mm".
 pub fn time_text(picture: &str) -> String {
     let pic = wide(picture);

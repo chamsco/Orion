@@ -1,0 +1,948 @@
+// The pill's open panel ("home"): you and the time, what is playing, timer
+// and focus, the stash, to-do, notifications and the month. It scrolls when
+// it is taller than the screen allows.
+import { NotifItem, Palette, Icon, Glyph, WeatherIcon, IconButton, Card, Chip } from "parts.slint";
+
+export struct StashItem {
+    // 0 text, 1 picture, 2 file, 3 kept notification
+    kind: int,
+    title: string,
+    sub: string,
+    image: image,
+    has-image: bool,
+}
+
+export struct TodoItem {
+    text: string,
+    done: bool,
+}
+
+export struct CalDay {
+    day: int,
+    in-month: bool,
+    today: bool,
+}
+
+component SectionHead inherits Rectangle {
+    in property <Palette> pal;
+    in property <string> title;
+    in property <string> note;
+    in property <string> action;
+    callback act();
+    height: 24px;
+    Text {
+        x: 4px;
+        text: root.title;
+        color: root.pal.text;
+        font-size: 13px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 4px + t.preferred-width + 8px;
+        text: root.note;
+        color: root.pal.muted;
+        font-size: 11.5px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+    t := Text {
+        visible: false;
+        text: root.title;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    if root.action != "": Rectangle {
+        x: parent.width - self.width;
+        width: al.preferred-width + 16px;
+        height: 22px;
+        y: 1px;
+        border-radius: 11px;
+        background: ata.has-hover ? #ffffff1c : transparent;
+        al := Text {
+            text: root.action;
+            color: root.pal.muted;
+            font-size: 11.5px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ata := TouchArea { clicked => { root.act(); } }
+    }
+}
+
+// A notification you can swipe away (either side), dismiss with ×, keep in
+// the stash, or click to open its app.
+component NotifCard inherits Rectangle {
+    in property <Palette> pal;
+    in property <NotifItem> n;
+    callback open();
+    callback dismiss();
+    callback keep();
+    property <length> dx;
+    property <bool> dragging;
+    property <bool> moved;
+    property <bool> gone;
+    property <bool> flying;
+    property <bool> fired;
+    height: 52px;
+
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.moved = false;
+                root.dx = 0;
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging) {
+                root.dragging = false;
+                if (abs(root.dx) > root.width * 0.3) {
+                    root.gone = true;
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.dx = self.mouse-x - self.pressed-x;
+                if (abs(root.dx) > 6px) {
+                    root.dragging = true;
+                    root.moved = true;
+                }
+            }
+        }
+        clicked => {
+            if (!root.moved) {
+                root.open();
+            }
+        }
+    }
+
+    card := Rectangle {
+        x: root.gone ? (root.dx >= 0 ? root.width + 30px : -root.width - 30px) : 0px;
+        width: root.width;
+        height: root.height;
+        border-radius: 14px;
+        background: root.pal.card;
+        opacity: root.gone || root.flying ? 0 : 1 - min(0.75, abs(self.x) / root.width);
+        animate opacity { duration: 160ms; }
+        states [
+            drag when root.dragging: {
+                x: root.dx;
+                out { animate x { duration: 300ms; easing: spring(0.32); } }
+            }
+            fly when root.flying: {
+                x: root.width + 30px;
+                in { animate x { duration: 230ms; easing: ease-in-quad; } }
+            }
+        ]
+        Rectangle {
+            border-radius: 14px;
+            background: ta.has-hover && !root.dragging ? #ffffff0c : transparent;
+            animate background { duration: 120ms; }
+        }
+        Rectangle {
+            x: 10px;
+            y: (parent.height - 30px) / 2;
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: root.pal.accent-soft;
+            clip: true;
+            if root.n.has-logo: Image {
+                x: 6px;
+                y: 6px;
+                width: 18px;
+                height: 18px;
+                source: root.n.logo;
+                image-fit: contain;
+            }
+            if !root.n.has-logo: Icon { x: 7px; y: 7px; name: "bell"; tint: root.pal.accent; stroke-w: 1.5px; }
+        }
+        Text {
+            x: 50px;
+            y: 9px;
+            width: parent.width - 50px - (ta.has-hover ? 76px : 56px);
+            text: root.n.title;
+            color: root.pal.text;
+            font-size: 13px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            x: 50px;
+            y: 27px;
+            width: parent.width - 50px - (ta.has-hover ? 76px : 16px);
+            text: root.n.body != "" ? root.n.body : root.n.app;
+            color: root.pal.muted;
+            font-size: 11.5px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            x: parent.width - self.width - 14px;
+            y: 9px;
+            text: root.n.ago;
+            color: root.pal.muted;
+            font-size: 11px;
+            font-weight: 600;
+            opacity: ta.has-hover ? 0 : 1;
+            animate opacity { duration: 100ms; }
+        }
+        // keep in the stash
+        Rectangle {
+            x: parent.width - 66px;
+            y: (parent.height - 26px) / 2;
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            opacity: ta.has-hover && !root.dragging ? 1 : 0;
+            background: kta.has-hover ? #ffffff26 : #ffffff12;
+            animate opacity, background { duration: 110ms; }
+            Icon { x: 5px; y: 5px; name: "keep"; tint: root.pal.text; stroke-w: 1.5px; }
+            kta := TouchArea {
+                clicked => {
+                    root.keep();
+                    root.flying = true;
+                }
+            }
+        }
+        // dismiss
+        Rectangle {
+            x: parent.width - 36px;
+            y: (parent.height - 26px) / 2;
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            opacity: ta.has-hover && !root.dragging ? 1 : 0;
+            background: xta.has-hover ? #e5484d : #ffffff12;
+            animate opacity, background { duration: 110ms; }
+            Icon { x: 5px; y: 5px; name: "close"; tint: root.pal.text; stroke-w: 1.7px; }
+            xta := TouchArea { clicked => { root.flying = true; } }
+        }
+    }
+    // Tell the app once the card has left.
+    Timer {
+        interval: 240ms;
+        running: (root.gone || root.flying) && !root.fired;
+        triggered => {
+            root.fired = true;
+            root.dismiss();
+        }
+    }
+}
+
+component StashTile inherits Rectangle {
+    in property <Palette> pal;
+    in property <StashItem> it;
+    callback use();
+    callback remove();
+    width: 86px;
+    height: 78px;
+    border-radius: 12px;
+    background: root.pal.card;
+    clip: true;
+    ta := TouchArea { clicked => { root.use(); } }
+    if root.it.has-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.it.image;
+        image-fit: cover;
+    }
+    if !root.it.has-image: Rectangle {
+        Icon {
+            x: 8px;
+            y: 8px;
+            width: 14px;
+            height: 14px;
+            name: root.it.kind == 0 ? "text" : root.it.kind == 2 ? "file" : "bell";
+            tint: root.pal.accent;
+            stroke-w: 1.5px;
+        }
+        Text {
+            x: 8px;
+            y: 26px;
+            width: parent.width - 14px;
+            height: parent.height - 32px;
+            text: root.it.title;
+            color: root.pal.text;
+            font-size: 11px;
+            font-weight: 600;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+    // where it came from
+    if root.it.has-image: Rectangle {
+        x: 5px;
+        y: parent.height - 20px;
+        width: min(parent.width - 10px, sl.preferred-width + 12px);
+        height: 15px;
+        border-radius: 7.5px;
+        background: #000000a0;
+        sl := Text {
+            text: root.it.sub;
+            color: white;
+            font-size: 9.5px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        background: ta.has-hover ? #ffffff10 : transparent;
+        animate background { duration: 110ms; }
+    }
+    Rectangle {
+        x: parent.width - 24px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        opacity: ta.has-hover ? 1 : 0;
+        background: rta.has-hover ? #e5484d : #000000b0;
+        animate opacity, background { duration: 110ms; }
+        Icon { x: 3px; y: 3px; width: 14px; height: 14px; name: "close"; tint: white; stroke-w: 1.7px; }
+        rta := TouchArea { clicked => { root.remove(); } }
+    }
+}
+
+export component HomePanel inherits Rectangle {
+    in property <Palette> pal;
+    in property <color> orange: #ffad4a;
+    in property <length> max-h: 640px;
+    // header
+    in property <string> greeting;
+    in property <string> date;
+    in property <string> time;
+    in property <bool> has-weather;
+    in property <string> weather-temp;
+    in property <int> weather-sky;
+    in property <bool> weather-day: true;
+    // now playing
+    in property <bool> has-media;
+    in property <bool> has-artwork;
+    in property <image> artwork;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <string> media-elapsed;
+    in property <float> progress;
+    in property <bool> playing;
+    // timer and focus
+    in property <bool> timer-active;
+    in property <string> timer-text;
+    in property <float> timer-frac;
+    in property <[int]> timer-presets;
+    in property <bool> focus-active;
+    in property <string> focus-until;
+    in property <float> focus-frac;
+    in property <[int]> focus-presets;
+    in-out property <int> view: 0; // 0 tiles, 1 timer, 2 focus
+    // lists
+    in property <[StashItem]> stash;
+    in property <[TodoItem]> todos;
+    in property <int> todo-left;
+    in property <[NotifItem]> notifs;
+    in property <bool> notif-denied;
+    in property <string> cal-title;
+    in property <[string]> cal-weekdays;
+    in property <[CalDay]> cal-days;
+
+    callback close();
+    callback weather-clicked();
+    callback play-pause();
+    callback next();
+    callback previous();
+    callback start-timer(int);
+    callback stop-timer();
+    callback start-focus(int);
+    callback end-focus();
+    callback stash-use(int);
+    callback stash-remove(int);
+    callback stash-clear();
+    callback todo-add(string);
+    callback todo-toggle(int);
+    callback todo-remove(int);
+    callback notif-open(int);
+    callback notif-dismiss(int);
+    callback notif-keep(int);
+    callback notif-clear();
+    callback open-notif-settings();
+    callback cal-shift(int);
+
+    out property <length> content-h: col.preferred-height;
+    // The to-do box has the keyboard (the window must take focus).
+    out property <bool> typing: todo-in.has-focus;
+
+    public function blur() {
+        todo-in.clear-focus();
+    }
+    public function to-top() {
+        flick.content-y = 0;
+    }
+
+    property <length> pad: 14px;
+
+    flick := Flickable {
+        width: root.width;
+        height: root.height;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: root.width;
+            padding: root.pad;
+            padding-top: 12px;
+            spacing: 10px;
+            alignment: start;
+
+            // ---- you, the date, the time (clock on the name's line) ----
+            Rectangle {
+                height: 46px;
+                head-ta := TouchArea { clicked => { root.close(); } }
+                Text {
+                    x: 4px;
+                    y: 2px;
+                    height: 26px;
+                    width: parent.width - right.preferred-width - 16px;
+                    text: root.greeting;
+                    color: root.pal.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 4px;
+                    y: 28px;
+                    text: root.date;
+                    color: root.pal.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                right := HorizontalLayout {
+                    x: parent.width - self.preferred-width - 2px;
+                    y: 0;
+                    height: 30px;
+                    spacing: 10px;
+                    if root.has-weather: Rectangle {
+                        width: wx.preferred-width;
+                        height: 28px;
+                        y: 1px;
+                        border-radius: 14px;
+                        background: wta.has-hover ? #ffffff26 : #ffffff14;
+                        wx := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 11px;
+                            spacing: 5px;
+                            Rectangle {
+                                width: 15px;
+                                WeatherIcon {
+                                    y: (parent.height - 15px) / 2;
+                                    width: 15px;
+                                    height: 15px;
+                                    sky: root.weather-sky;
+                                    day: root.weather-day;
+                                    tint: root.pal.text;
+                                }
+                            }
+                            Text {
+                                text: root.weather-temp;
+                                color: root.pal.text;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        wta := TouchArea { clicked => { root.weather-clicked(); } }
+                    }
+                    Text {
+                        text: root.time;
+                        color: root.pal.text;
+                        font-size: 24px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ---- now playing ----
+            if root.has-media: Rectangle {
+                height: 72px;
+                border-radius: 16px;
+                background: root.pal.card;
+                Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 12px;
+                    background: root.pal.accent-soft;
+                    clip: true;
+                    if root.has-artwork: Image {
+                        width: 56px;
+                        height: 56px;
+                        source: root.artwork;
+                        image-fit: cover;
+                    }
+                }
+                Text {
+                    x: 76px;
+                    y: 10px;
+                    width: parent.width - 76px - 116px;
+                    text: root.media-title;
+                    color: root.pal.text;
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    x: 76px;
+                    y: 29px;
+                    width: parent.width - 76px - 116px;
+                    text: root.media-artist;
+                    color: root.pal.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    x: 76px;
+                    y: 49px;
+                    text: root.media-elapsed;
+                    color: root.pal.muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    x: 76px + 46px;
+                    y: 55px;
+                    width: parent.width - 76px - 46px - 116px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff24;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.progress, 0, 1);
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: root.pal.text;
+                    }
+                }
+                IconButton {
+                    x: parent.width - 110px;
+                    y: (parent.height - self.height) / 2;
+                    tint: root.pal.text;
+                    commands: "M 1.5 2 L 3.6 2 L 3.6 14 L 1.5 14 Z M 15 2 L 15 14 L 9.2 8 Z M 9.6 2 L 9.6 14 L 3.8 8 Z";
+                    clicked => { root.previous(); }
+                }
+                IconButton {
+                    x: parent.width - 74px;
+                    y: (parent.height - self.height) / 2;
+                    size: 36px;
+                    glyph: 20px;
+                    tint: root.pal.text;
+                    commands: root.playing ? "M 3 2 L 6.5 2 L 6.5 14 L 3 14 Z M 9.5 2 L 13 2 L 13 14 L 9.5 14 Z" : "M 3.5 1.5 L 14 8 L 3.5 14.5 Z";
+                    clicked => { root.play-pause(); }
+                }
+                IconButton {
+                    x: parent.width - 36px;
+                    y: (parent.height - self.height) / 2;
+                    tint: root.pal.text;
+                    commands: "M 12.4 2 L 14.5 2 L 14.5 14 L 12.4 14 Z M 1 2 L 1 14 L 6.8 8 Z M 6.4 2 L 6.4 14 L 12.2 8 Z";
+                    clicked => { root.next(); }
+                }
+            }
+
+            // ---- timer and focus ----
+            if root.view == 0: HorizontalLayout {
+                height: 60px;
+                spacing: 8px;
+                Card {
+                    base: root.pal.card;
+                    hoverable: true;
+                    clicked => { root.view = 1; }
+                    Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "timer"; tint: root.timer-active ? root.orange : root.pal.muted; stroke-w: 1.5px; }
+                    Text { x: 30px; y: 9px; text: "Timer"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                    Text {
+                        x: 12px;
+                        y: 29px;
+                        text: root.timer-active ? root.timer-text + " left" : "Start one";
+                        color: root.timer-active ? root.orange : root.pal.muted;
+                        font-size: 13.5px;
+                        font-weight: 650;
+                    }
+                    if root.timer-active: Rectangle {
+                        x: 12px;
+                        y: parent.height - 8px;
+                        width: parent.width - 24px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: #ffffff18;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (1 - clamp(root.timer-frac, 0, 1));
+                            height: parent.height;
+                            border-radius: 1.5px;
+                            background: root.orange;
+                        }
+                    }
+                }
+                Card {
+                    base: root.pal.card;
+                    hoverable: true;
+                    clicked => { root.view = 2; }
+                    Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "moon"; tint: root.focus-active ? root.pal.accent : root.pal.muted; stroke-w: 1.5px; }
+                    Text { x: 30px; y: 9px; text: "Focus"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                    Text {
+                        x: 12px;
+                        y: 29px;
+                        text: root.focus-active ? "Until " + root.focus-until : "Start a session";
+                        color: root.focus-active ? root.pal.text : root.pal.muted;
+                        font-size: 13.5px;
+                        font-weight: 650;
+                    }
+                    if root.focus-active: Rectangle {
+                        x: 12px;
+                        y: parent.height - 8px;
+                        width: parent.width - 24px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: #ffffff18;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (1 - clamp(root.focus-frac, 0, 1));
+                            height: parent.height;
+                            border-radius: 1.5px;
+                            background: root.pal.accent;
+                        }
+                    }
+                }
+            }
+            if root.view != 0: HorizontalLayout {
+                height: 26px;
+                alignment: start;
+                Rectangle {
+                    width: back-row.preferred-width;
+                    border-radius: 8px;
+                    background: back-ta.has-hover ? #ffffff12 : transparent;
+                    back-row := HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 16px;
+                            Icon { y: (parent.height - 16px) / 2; name: "back"; tint: root.pal.text; stroke-w: 1.8px; }
+                        }
+                        Text {
+                            text: root.view == 1 ? "Timer" : "Focus";
+                            color: root.pal.text;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    back-ta := TouchArea { clicked => { root.view = 0; } }
+                }
+            }
+            if root.view == 1 && !root.timer-active: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m in root.timer-presets: Chip {
+                    text: m + " min";
+                    fg: root.pal.text;
+                    clicked => { root.start-timer(m); root.view = 0; }
+                }
+            }
+            if root.view == 1 && root.timer-active: HorizontalLayout {
+                height: 44px;
+                spacing: 12px;
+                padding-left: 4px;
+                Text {
+                    text: root.timer-text;
+                    color: root.orange;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        y: (parent.height - 4px) / 2;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #ffffff1c;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (1 - clamp(root.timer-frac, 0, 1));
+                            height: parent.height;
+                            border-radius: 2px;
+                            background: root.orange;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: "Stop";
+                        fg: root.pal.text;
+                        clicked => { root.stop-timer(); }
+                    }
+                }
+            }
+            if root.view == 2 && !root.focus-active: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Notifications wait until the session ends.";
+                    color: root.pal.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for m in root.focus-presets: Chip {
+                        text: m + " min";
+                        fg: root.pal.text;
+                        clicked => { root.start-focus(m); root.view = 0; }
+                    }
+                }
+            }
+            if root.view == 2 && root.focus-active: HorizontalLayout {
+                height: 40px;
+                spacing: 12px;
+                padding-left: 4px;
+                Text {
+                    text: "Focusing until " + root.focus-until;
+                    color: root.pal.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: "End";
+                        fg: root.pal.text;
+                        clicked => { root.end-focus(); }
+                    }
+                }
+            }
+
+            // ---- stash ----
+            SectionHead {
+                pal: root.pal;
+                title: "Stash";
+                note: root.stash.length > 0 ? "" + root.stash.length : "";
+                action: root.stash.length > 0 ? "Clear" : "";
+                act => { root.stash-clear(); }
+            }
+            if root.stash.length == 0: Text {
+                text: "Copied text and pictures, new screenshots and downloads land here.";
+                color: root.pal.muted;
+                font-size: 11.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.stash.length > 0: Flickable {
+                height: 78px;
+                content-width: root.stash.length * 94px - 8px;
+                interactive: true;
+                for s[k] in root.stash: StashTile {
+                    x: k * 94px;
+                    y: 0;
+                    pal: root.pal;
+                    it: s;
+                    use => { root.stash-use(k); }
+                    remove => { root.stash-remove(k); }
+                }
+            }
+
+            // ---- to-do ----
+            SectionHead {
+                pal: root.pal;
+                title: "To-do";
+                note: root.todo-left > 0 ? root.todo-left + " left" : "";
+            }
+            for t[k] in root.todos: Rectangle {
+                height: 30px;
+                border-radius: 9px;
+                background: tra.has-hover ? #ffffff0c : transparent;
+                tra := TouchArea { clicked => { root.todo-toggle(k); } }
+                Rectangle {
+                    x: 6px;
+                    y: (parent.height - 18px) / 2;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    border-width: t.done ? 0px : 1.5px;
+                    border-color: root.pal.muted;
+                    background: t.done ? root.pal.accent : transparent;
+                    if t.done: Icon { x: 2px; y: 2px; width: 14px; height: 14px; name: "check"; tint: root.pal.on-tile; stroke-w: 2px; }
+                }
+                tt := Text {
+                    x: 32px;
+                    width: parent.width - 32px - 34px;
+                    text: t.text;
+                    color: t.done ? root.pal.muted : root.pal.text;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if t.done: Rectangle {
+                    x: 32px;
+                    y: parent.height / 2;
+                    width: min(tt.width, tt.preferred-width);
+                    height: 1.2px;
+                    background: root.pal.muted;
+                }
+                Rectangle {
+                    x: parent.width - 28px;
+                    y: 4px;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    opacity: tra.has-hover ? 1 : 0;
+                    background: dta.has-hover ? #ffffff26 : transparent;
+                    Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
+                    dta := TouchArea { clicked => { root.todo-remove(k); } }
+                }
+            }
+            Rectangle {
+                height: 34px;
+                border-radius: 11px;
+                background: todo-in.has-focus ? #ffffff14 : #ffffff0a;
+                Icon { x: 10px; y: 9px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
+                if todo-in.text == "": Text {
+                    x: 34px;
+                    text: "Add a task";
+                    color: root.pal.muted;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                todo-in := TextInput {
+                    x: 34px;
+                    width: parent.width - 44px;
+                    color: root.pal.text;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => {
+                        if (self.text != "") {
+                            root.todo-add(self.text);
+                            self.text = "";
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.Escape) {
+                            self.text = "";
+                            self.clear-focus();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+
+            // ---- notifications ----
+            SectionHead {
+                pal: root.pal;
+                title: "Notifications";
+                note: root.notifs.length > 0 ? "" + root.notifs.length : "";
+                action: root.notifs.length > 1 ? "Clear all" : "";
+                act => { root.notif-clear(); }
+            }
+            if root.notifs.length == 0 && !root.notif-denied: Text {
+                text: "Nothing new.";
+                color: root.pal.muted;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            for n[k] in root.notifs: NotifCard {
+                pal: root.pal;
+                n: n;
+                open => { root.notif-open(k); }
+                dismiss => { root.notif-dismiss(k); }
+                keep => { root.notif-keep(k); }
+            }
+            if root.notif-denied: Card {
+                height: 44px;
+                base: root.pal.card;
+                hoverable: true;
+                clicked => { root.open-notif-settings(); }
+                Icon { x: 14px; y: 14px; name: "bell"; tint: root.pal.muted; }
+                Text {
+                    x: 40px;
+                    y: 13px;
+                    text: "Allow notification access to see them here";
+                    color: root.pal.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+            }
+
+            // ---- calendar ----
+            Rectangle {
+                height: 26px;
+                Text {
+                    x: 4px;
+                    text: root.cal-title;
+                    color: root.pal.text;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    x: parent.width - 58px;
+                    y: -1px;
+                    size: 28px;
+                    glyph: 14px;
+                    tint: root.pal.muted;
+                    commands: "M 10.5 2.5 L 4.5 8 L 10.5 13.5 L 11.6 12.4 L 6.8 8 L 11.6 3.6 Z";
+                    clicked => { root.cal-shift(-1); }
+                }
+                IconButton {
+                    x: parent.width - 28px;
+                    y: -1px;
+                    size: 28px;
+                    glyph: 14px;
+                    tint: root.pal.muted;
+                    commands: "M 5.5 2.5 L 11.5 8 L 5.5 13.5 L 4.4 12.4 L 9.2 8 L 4.4 3.6 Z";
+                    clicked => { root.cal-shift(1); }
+                }
+            }
+            Rectangle {
+                property <length> cw: self.width / 7;
+                height: 20px + ceil(root.cal-days.length / 7) * 32px;
+                for w[i] in root.cal-weekdays: Text {
+                    x: i * parent.cw;
+                    y: 0;
+                    width: parent.cw;
+                    height: 16px;
+                    text: w;
+                    color: root.pal.muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                for d[i] in root.cal-days: Rectangle {
+                    x: mod(i, 7) * parent.cw + (parent.cw - 28px) / 2;
+                    y: 20px + floor(i / 7) * 32px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: d.today ? root.pal.accent : transparent;
+                    Text {
+                        text: d.day;
+                        color: d.today ? root.pal.on-tile : d.in-month ? root.pal.text : root.pal.muted.transparentize(0.45);
+                        font-size: 12px;
+                        font-weight: d.today ? 800 : 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

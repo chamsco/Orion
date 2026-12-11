@@ -22,6 +22,8 @@ pub struct Logo {
 pub struct Notif {
     pub id: u32,
     pub app: String,
+    /// The sending app, to open it (`shell:AppsFolder\<aumid>`).
+    pub aumid: String,
     pub title: String,
     pub body: String,
     /// Seconds since the Unix epoch.
@@ -44,7 +46,7 @@ pub struct Snapshot {
     pub items: Vec<Notif>,
 }
 
-const KEEP: usize = 6;
+const KEEP: usize = 12;
 
 pub fn spawn() -> Arc<Mutex<Snapshot>> {
     let snap = Arc::new(Mutex::new(Snapshot::default()));
@@ -60,6 +62,18 @@ pub fn request_access() {
         Ok(_op) => tracing::info!("notification access requested"),
         Err(e) => tracing::warn!("cannot request notification access: {e}"),
     }
+}
+
+/// Remove a notification from Windows' notification centre.
+pub fn dismiss(id: u32) {
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+        }
+        if let Err(e) = UserNotificationListener::Current().and_then(|l| l.RemoveNotification(id)) {
+            tracing::debug!("cannot remove notification {id}: {e}");
+        }
+    });
 }
 
 fn worker(out: Arc<Mutex<Snapshot>>) {
@@ -114,7 +128,9 @@ fn read(l: &UserNotificationListener, logos: &mut HashMap<String, Option<Arc<Log
 }
 
 fn one(n: &UserNotification, logos: &mut HashMap<String, Option<Arc<Logo>>>) -> windows::core::Result<Notif> {
-    let info = n.AppInfo()?.DisplayInfo()?;
+    let app_info = n.AppInfo()?;
+    let aumid = app_info.AppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let info = app_info.DisplayInfo()?;
     let app = info.DisplayName()?.to_string_lossy();
     let binding = n.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?;
     let texts: Vec<String> = binding
@@ -145,5 +161,5 @@ fn one(n: &UserNotification, logos: &mut HashMap<String, Option<Arc<Logo>>>) -> 
     let mut it = texts.into_iter();
     let title = it.next().unwrap_or_else(|| app.clone());
     let body = it.collect::<Vec<_>>().join(" · ");
-    Ok(Notif { id: n.Id()?, app, title, body, time, logo })
+    Ok(Notif { id: n.Id()?, app, aumid, title, body, time, logo })
 }

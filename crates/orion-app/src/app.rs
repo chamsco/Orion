@@ -4,6 +4,8 @@ use orion_core::theme::{hsl, rgb_to_hsl, Rgba, Theme};
 use orion_platform::win::apps::{self, IconImage, OpenApp};
 use orion_platform::win::launcher::{self, LaunchItem};
 use orion_platform::win::qs::{self, QsCommand, QsHandle};
+use orion_platform::win::stash::{self, StashHandle};
+use orion_platform::win::winkey;
 use orion_platform::win::thumbs::Thumbs;
 use orion_platform::win::audio::{self, Meter};
 use orion_platform::win::media::{self, MediaCommand, MediaHandle};
@@ -58,9 +60,13 @@ struct Bar {
     /// Windows shown in the window peek, and their live previews.
     peek: Vec<(RawHwnd, bool)>,
     thumbs: Thumbs,
-    /// Start: had keyboard focus since it opened; window to give focus back to.
+    /// The overlay currently takes the keyboard (Start, the to-do box);
+    /// it has had focus since; the window to give focus back to.
+    kb_on: bool,
     start_focused: bool,
     prev_fg: Option<RawHwnd>,
+    /// A window shown in front while its card in the window peek is hovered.
+    looking: Option<apps::Shown>,
 }
 
 /// Start's lists, filled by a worker thread (shell calls are slow).
@@ -122,6 +128,7 @@ struct Texts {
     bt_present: bool,
     bt_on: bool,
     start_armed: String,
+    timer_done: bool,
 }
 
 /// A short pop-up in the pill: a new notification, or the timer ending.
@@ -199,6 +206,43 @@ struct App {
     armed: Option<(String, Instant)>,
     /// Windows taskbar pins: (exe, name, shortcut, icon).
     taskbar_pins: Vec<(String, String, String, Option<Image>)>,
+    stash: StashHandle,
+    stash_rev: u64,
+    stash_ids: Vec<(u64, stash::Kind, String)>,
+    stash_imgs: HashMap<u64, Image>,
+    todos: Vec<Todo>,
+    todos_dirty: bool,
+    /// Notifications shown in the panel, and those dismissed from it.
+    notes_shown: Vec<Notif>,
+    dismissed: HashSet<u32>,
+    cal_offset: i32,
+    cal_key: (i32, u32, u32, i32),
+    picture: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>>,
+    picture_shown: bool,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Todo {
+    text: String,
+    done: bool,
+}
+
+fn todo_path() -> std::path::PathBuf {
+    orion_platform::state::data_dir().join("todo.json")
+}
+
+fn load_todos() -> Vec<Todo> {
+    std::fs::read(todo_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_todos(t: &[Todo]) {
+    let p = todo_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(b) = serde_json::to_vec_pretty(t) {
+        let _ = std::fs::write(p, b);
+    }
 }
 
 type Shared = Rc<RefCell<App>>;
@@ -261,6 +305,15 @@ pub fn run() {
         });
     }
     let (launch, launch_tx) = spawn_launcher();
+    let picture = Arc::new(Mutex::new(None));
+    {
+        let p = picture.clone();
+        std::thread::spawn(move || {
+            let pic = user::account_picture(96);
+            tracing::info!("account picture: {}", if pic.is_some() { "found" } else { "none" });
+            *p.lock().unwrap() = pic;
+        });
+    }
     let app: Shared = Rc::new(RefCell::new(App {
         cfg_mtime: mtime(&path),
         cfg,
@@ -310,6 +363,18 @@ pub fn run() {
         start_icons: HashMap::new(),
         armed: None,
         taskbar_pins: Vec::new(),
+        stash: stash::spawn(orion_platform::state::data_dir().join("stash")),
+        stash_rev: u64::MAX,
+        stash_ids: Vec::new(),
+        stash_imgs: HashMap::new(),
+        todos: load_todos(),
+        todos_dirty: true,
+        notes_shown: Vec::new(),
+        dismissed: HashSet::new(),
+        cal_offset: 0,
+        cal_key: (0, 0, 0, i32::MIN),
+        picture,
+        picture_shown: false,
     }));
 
     sync_monitors(&app);
@@ -342,6 +407,7 @@ pub fn run() {
             }
         }
     }
+    winkey::uninstall();
     taskbar::restore();
     tracing::info!("clean exit");
 }
@@ -435,8 +501,30 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         let w = weak.clone();
         ui.on_win_activate(move |k| {
             with_app(&w, |app| {
-                if let Some(&(h, _)) = app.bars.get(idx).and_then(|b| b.peek.get(k as usize)) {
-                    apps::activate(h);
+                let Some(bar) = app.bars.get_mut(idx) else { return };
+                let Some(&(h, _)) = bar.peek.get(k as usize) else { return };
+                // The window being looked at stays where it is.
+                if let Some(s) = bar.looking.take() {
+                    if s.hwnd() == h {
+                        apps::keep(s);
+                    } else {
+                        apps::put_back(s);
+                    }
+                }
+                apps::activate(h);
+            })
+        });
+        let w = weak.clone();
+        ui.on_win_look(move |k| {
+            with_app(&w, |app| {
+                let Some(bar) = app.bars.get_mut(idx) else { return };
+                if let Some(s) = bar.looking.take() {
+                    apps::put_back(s);
+                }
+                if k >= 0 {
+                    if let Some(&(h, _)) = bar.peek.get(k as usize) {
+                        bar.looking = Some(apps::show_for_look(h));
+                    }
                 }
             })
         });
@@ -484,13 +572,8 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
             let Some(ui) = me.upgrade() else { return };
             with_app(&w, |app| {
                 let _ = app.launch_tx.send(()); // fresh Recent list
-                let Some(bar) = app.bars.get_mut(idx) else { return };
-                bar.start_focused = false;
-                if let Some(h) = bar.hwnd {
-                    let fg = apps::foreground();
-                    bar.prev_fg = (fg != h && fg != 0).then_some(fg);
-                    overlay::set_activatable(h, true);
-                    overlay::take_focus(h);
+                if let Some(bar) = app.bars.get_mut(idx) {
+                    keyboard(bar, true);
                 }
                 ui.invoke_focus_search();
                 app.start_results.clear();
@@ -501,17 +584,6 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_start_closed(move || {
             with_app(&w, |app| {
                 app.armed = None;
-                let Some(bar) = app.bars.get_mut(idx) else { return };
-                if let Some(h) = bar.hwnd {
-                    overlay::set_activatable(h, false);
-                    // Hand the keyboard back if Start still has it.
-                    if overlay::has_focus(h) {
-                        if let Some(p) = bar.prev_fg.take() {
-                            apps::activate(p);
-                        }
-                    }
-                }
-                bar.start_focused = false;
             });
         });
         let w = weak.clone();
@@ -594,6 +666,106 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_end_focus(move || with_app(&w, |app| app.focus = None));
     }
     ui.on_open_notif_settings(|| user::open("ms-settings:privacy-notifications", None));
+    {
+        let w = weak.clone();
+        ui.on_stash_use(move |k| {
+            with_app(&w, |app| {
+                let Some((id, kind, title)) = app.stash_ids.get(k as usize).cloned() else { return };
+                app.stash.send(stash::Command::Use(id));
+                if kind != stash::Kind::File {
+                    app.alert = Some(Alert {
+                        kind: 1,
+                        title: "Copied".into(),
+                        body: title,
+                        image: app.stash_imgs.get(&id).cloned(),
+                        until: Instant::now() + Duration::from_secs(2),
+                    });
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_stash_remove(move |k| {
+            with_app(&w, |app| {
+                if let Some((id, _, _)) = app.stash_ids.get(k as usize) {
+                    app.stash.send(stash::Command::Remove(*id));
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_stash_clear(move || with_app(&w, |app| app.stash.send(stash::Command::Clear)));
+        let w = weak.clone();
+        ui.on_todo_add(move |t| {
+            with_app(&w, |app| {
+                let t = t.trim().to_string();
+                if !t.is_empty() {
+                    app.todos.insert(0, Todo { text: t, done: false });
+                    app.todos_dirty = true;
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_todo_toggle(move |k| {
+            with_app(&w, |app| {
+                if let Some(t) = app.todos.get_mut(k as usize) {
+                    t.done = !t.done;
+                    app.todos_dirty = true;
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_todo_remove(move |k| {
+            with_app(&w, |app| {
+                if (k as usize) < app.todos.len() {
+                    app.todos.remove(k as usize);
+                    app.todos_dirty = true;
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_notif_open(move |k| {
+            with_app(&w, |app| {
+                if let Some(n) = app.notes_shown.get(k as usize) {
+                    if !n.aumid.is_empty() {
+                        user::open(&format!("shell:AppsFolder\\{}", n.aumid), None);
+                    }
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_notif_dismiss(move |k| {
+            with_app(&w, |app| {
+                if let Some(n) = app.notes_shown.get(k as usize) {
+                    app.dismissed.insert(n.id);
+                    notify::dismiss(n.id);
+                    app.notes_key.clear();
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_notif_keep(move |k| {
+            with_app(&w, |app| {
+                if let Some(n) = app.notes_shown.get(k as usize) {
+                    app.stash.send(stash::Command::Keep { title: n.title.clone(), body: n.body.clone(), app: n.app.clone() });
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_notif_clear(move || {
+            with_app(&w, |app| {
+                for n in &app.notes_shown {
+                    app.dismissed.insert(n.id);
+                    notify::dismiss(n.id);
+                }
+                app.notes_key.clear();
+            })
+        });
+        let w = weak.clone();
+        ui.on_cal_shift(move |d| {
+            with_app(&w, |app| {
+                app.cal_offset = if d == 0 { 0 } else { app.cal_offset + d };
+            })
+        });
+    }
     ui.on_weather_clicked(|| {});
 
     if let Ok(app) = shared.try_borrow() {
@@ -615,8 +787,10 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         hits: Vec::new(),
         peek: Vec::new(),
         thumbs: Thumbs::default(),
+        kb_on: false,
         start_focused: false,
         prev_fg: None,
+        looking: None,
     }
 }
 
@@ -792,6 +966,11 @@ fn sync_monitors(shared: &Shared) {
             // Push every text again so the new bar gets them.
             app.texts = Texts::default();
             app.launch_rev = 0;
+            app.stash_rev = u64::MAX;
+            app.todos_dirty = true;
+            app.cal_key.3 = i32::MIN;
+            app.notes_key.clear();
+            app.picture_shown = false;
         } else {
             let mut app = shared.borrow_mut();
             let bar = &mut app.bars[i];
@@ -846,6 +1025,43 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
     }
 }
 
+/// Let the overlay take the keyboard (Start's search box, the to-do box), or
+/// give it back to the window that had it.
+fn keyboard(bar: &mut Bar, on: bool) {
+    if bar.kb_on == on {
+        return;
+    }
+    bar.kb_on = on;
+    let Some(h) = bar.hwnd else { return };
+    if on {
+        let fg = apps::foreground();
+        bar.prev_fg = (fg != h && fg != 0).then_some(fg);
+        bar.start_focused = false;
+        overlay::set_activatable(h, true);
+        overlay::take_focus(h);
+    } else {
+        overlay::set_activatable(h, false);
+        if overlay::has_focus(h) {
+            if let Some(p) = bar.prev_fg.take() {
+                apps::activate(p);
+            }
+        }
+        bar.prev_fg = None;
+        bar.start_focused = false;
+    }
+}
+
+/// Install the Windows-key hook only while Orion's Start is wanted and no
+/// game is running (anti-cheat software watches for keyboard hooks).
+fn update_winkey(app: &App) {
+    let want = app.cfg.shell.orion_start && !app.game;
+    if want && !winkey::installed() {
+        winkey::install();
+    } else if !want && winkey::installed() {
+        winkey::uninstall();
+    }
+}
+
 /// 30 Hz: follow the islands' target rectangles with the window region, and
 /// close menus/panels when the user clicks somewhere else.
 fn tick_region(shared: &Shared) {
@@ -878,15 +1094,40 @@ fn tick_region(shared: &Shared) {
         }
         bar.hits = rects;
         sync_thumbs(bar);
-        // Start closes when another window takes the keyboard.
-        if bar.ui.get_start_open() {
+        if !bar.ui.get_wins_open() {
+            if let Some(s) = bar.looking.take() {
+                apps::put_back(s);
+            }
+        }
+        // Keyboard for Start and the to-do box; both let go when another
+        // window takes the keyboard.
+        let want = bar.ui.get_start_open() || bar.ui.get_home_typing();
+        keyboard(bar, want);
+        if bar.kb_on {
             if let Some(h) = bar.hwnd {
                 if overlay::has_focus(h) {
                     bar.start_focused = true;
                 } else if bar.start_focused {
                     bar.prev_fg = None;
-                    bar.ui.invoke_close_start();
+                    if bar.ui.get_start_open() {
+                        bar.ui.invoke_close_start();
+                    }
+                    bar.ui.invoke_home_blur();
+                    keyboard(bar, false);
                 }
+            }
+        }
+    }
+
+    // The Windows key, tapped alone, toggles Start on the screen with the pointer.
+    if winkey::take_tap() && !app.game {
+        let (cx, cy) = user::cursor();
+        let on_screen = |b: &&Bar| cx >= b.mon.x && cx < b.mon.x + b.mon.w && cy >= b.mon.y && cy < b.mon.y + b.mon.h;
+        if let Some(b) = app.bars.iter().find(on_screen).or(app.bars.first()) {
+            if b.ui.get_start_open() {
+                b.ui.invoke_close_start();
+            } else {
+                b.ui.set_start_open(true);
             }
         }
     }
@@ -1102,12 +1343,12 @@ fn tick_texts(shared: &Shared) {
             app.seen.insert(n.id);
         }
         app.notes_primed = true;
-        let key: Vec<(u32, String)> = notes.items.iter().take(3).map(|n| (n.id, ago(unix_now - n.time))).collect();
+        app.dismissed.retain(|id| notes.items.iter().any(|n| n.id == *id));
+        let shown: Vec<Notif> = notes.items.iter().filter(|n| !app.dismissed.contains(&n.id)).cloned().collect();
+        let key: Vec<(u32, String)> = shown.iter().map(|n| (n.id, ago(unix_now - n.time))).collect();
         if key != app.notes_key {
-            let items: Vec<NotifItem> = notes
-                .items
+            let items: Vec<NotifItem> = shown
                 .iter()
-                .take(3)
                 .zip(&key)
                 .map(|(n, (_, a))| {
                     let logo = logo_image(&mut app.logos, n);
@@ -1122,6 +1363,7 @@ fn tick_texts(shared: &Shared) {
                 })
                 .collect();
             app.notes_key = key;
+            app.notes_shown = shown;
             for b in &app.bars {
                 b.ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
             }
@@ -1186,6 +1428,8 @@ fn tick_texts(shared: &Shared) {
         app.armed = None;
     }
     t.start_armed = app.armed.as_ref().map(|a| a.0.clone()).unwrap_or_default();
+    t.timer_done = app.alert.as_ref().is_some_and(|a| a.kind == 2);
+    tick_lists(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -1243,6 +1487,7 @@ fn tick_texts(shared: &Shared) {
         push!(bt_present, set_bt_present);
         push!(bt_on, set_bt_on);
         push!(start_armed, set_start_armed);
+        push!(timer_done, set_timer_done);
         if old.notif_peek != t.notif_peek || (t.notif_peek && old.peek_title != t.peek_title) {
             ui.set_peek_has_image(peek_image.is_some());
             if let Some(img) = &peek_image {
@@ -1255,6 +1500,117 @@ fn tick_texts(shared: &Shared) {
                 ui.set_artwork(img.clone());
             }
             ui.set_glow(color(app.glow));
+        }
+    }
+}
+
+/// Stash, to-do, calendar and the account picture: rebuilt only on change.
+fn tick_lists(app: &mut App) {
+    // stash
+    let st = app.stash.state.lock().unwrap();
+    if st.rev != app.stash_rev {
+        app.stash_rev = st.rev;
+        let mut items = Vec::new();
+        let mut ids = Vec::new();
+        let mut keep = HashSet::new();
+        for e in &st.items {
+            keep.insert(e.id);
+            let img = match (app.stash_imgs.get(&e.id), &e.thumb) {
+                (Some(i), _) => Some(i.clone()),
+                (None, Some(t)) => {
+                    let i = rgba_image(t.width, t.height, &t.rgba);
+                    app.stash_imgs.insert(e.id, i.clone());
+                    Some(i)
+                }
+                _ => None,
+            };
+            let kind = match e.kind {
+                stash::Kind::Text => 0,
+                stash::Kind::Image => 1,
+                stash::Kind::File => 2,
+                stash::Kind::Note => 3,
+            };
+            items.push(StashItem {
+                kind,
+                title: e.title.clone().into(),
+                sub: e.sub.clone().into(),
+                has_image: img.is_some(),
+                image: img.unwrap_or_default(),
+            });
+            ids.push((e.id, e.kind, e.title.clone()));
+        }
+        drop(st);
+        app.stash_imgs.retain(|id, _| keep.contains(id));
+        app.stash_ids = ids;
+        for b in &app.bars {
+            b.ui.set_stash(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+        }
+    } else {
+        drop(st);
+    }
+
+    // to-do
+    if app.todos_dirty {
+        app.todos_dirty = false;
+        save_todos(&app.todos);
+        let items: Vec<TodoItem> = app.todos.iter().map(|t| TodoItem { text: t.text.clone().into(), done: t.done }).collect();
+        let left = app.todos.iter().filter(|t| !t.done).count() as i32;
+        for b in &app.bars {
+            b.ui.set_todos(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+            b.ui.set_todo_left(left);
+        }
+    }
+
+    // calendar (Monday first)
+    use chrono::Datelike;
+    let today = chrono::Local::now().date_naive();
+    let key = (today.year(), today.month(), today.day(), app.cal_offset);
+    if key != app.cal_key {
+        let first_weekday_init = app.cal_key.3 == i32::MIN;
+        app.cal_key = key;
+        let months = today.year() * 12 + today.month0() as i32 + app.cal_offset;
+        let (y, m) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
+        if let Some(first) = chrono::NaiveDate::from_ymd_opt(y, m, 1) {
+            let lead = first.weekday().num_days_from_monday() as i64;
+            let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) };
+            let len = next.map(|n| (n - first).num_days()).unwrap_or(30);
+            let cells = ((lead + len + 6) / 7) * 7;
+            let days: Vec<CalDay> = (0..cells)
+                .map(|i| {
+                    let d = first + chrono::Duration::days(i - lead);
+                    CalDay { day: d.day() as i32, in_month: d.month() == m, today: d == today }
+                })
+                .collect();
+            let mut title = sysinfo::format_date(y, m, 1, "MMMM yyyy");
+            if let Some(c) = title.chars().next() {
+                title = c.to_uppercase().collect::<String>() + &title[c.len_utf8()..];
+            }
+            let weekdays: Vec<SharedString> = (0..7)
+                .map(|i| {
+                    // 2024-01-01 was a Monday
+                    let w = sysinfo::format_date(2024, 1, 1 + i, "ddd");
+                    w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default().into()
+                })
+                .collect();
+            for b in &app.bars {
+                b.ui.set_cal_title(title.clone().into());
+                b.ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
+                if first_weekday_init || b.ui.get_cal_weekdays().row_count() == 0 {
+                    b.ui.set_cal_weekdays(slint::ModelRc::new(slint::VecModel::from(weekdays.clone())));
+                }
+            }
+        }
+    }
+
+    // account picture, once known
+    if !app.picture_shown {
+        if let Some((w, h, rgba)) = app.picture.lock().unwrap().as_ref() {
+            let img = rgba_image(*w, *h, rgba);
+            for b in &app.bars {
+                b.ui.set_user_picture(img.clone());
+                b.ui.set_has_user_picture(true);
+            }
+            app.picture_shown = true;
         }
     }
 }
@@ -1272,6 +1628,7 @@ fn tick_slow(shared: &Shared) {
 
     reload_config_if_changed(app);
     update_game_mode(app);
+    update_winkey(app);
     if app.game {
         return;
     }
@@ -1518,7 +1875,6 @@ fn sync_thumbs(bar: &mut Bar) {
         .peek
         .iter()
         .enumerate()
-        .filter(|(_, (_, minimized))| !minimized)
         .map(|(k, &(h, _))| {
             let (c, r) = ((k % cols) as f32, (k / cols) as f32);
             let x = x0 + WINS_PAD + c * (CARD_W + CARD_GAP) + 4.0 + 6.0;
@@ -1540,8 +1896,9 @@ fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
             app.cfg.panel.do_not_disturb = !app.cfg.panel.do_not_disturb;
             save_config(app);
         }
+        // Orion's settings (the config file until the settings window exists)
         "settings" => {
-            user::open("ms-settings:", None);
+            user::open("notepad.exe", Some(&format!("\"{}\"", config::config_path().display())));
             close = true;
         }
         "account" => {

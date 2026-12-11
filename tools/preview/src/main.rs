@@ -229,6 +229,63 @@ fn main() {
     ui.set_peek_kind(0);
     advance(600);
 
+    // home panel lists
+    ui.set_stash(slint::ModelRc::new(slint::VecModel::from(vec![
+        StashItem { kind: 1, title: "1920 × 1080".into(), sub: "Screenshot".into(), image: solid(84, 60, [120, 160, 220, 255]), has_image: true },
+        StashItem { kind: 0, title: "https://github.com/chamsco/Orion/pull/1".into(), sub: "Copied".into(), image: Image::default(), has_image: false },
+        StashItem { kind: 2, title: "orion-v4-win64.zip".into(), sub: "Downloads".into(), image: Image::default(), has_image: false },
+        StashItem { kind: 3, title: "Package delivered".into(), sub: "Mail".into(), image: Image::default(), has_image: false },
+    ])));
+    ui.set_todos(slint::ModelRc::new(slint::VecModel::from(vec![
+        TodoItem { text: "Test Orion v5 on both screens".into(), done: false },
+        TodoItem { text: "Send the Alt+Tab recording".into(), done: false },
+        TodoItem { text: "Buy milk".into(), done: true },
+    ])));
+    ui.set_todo_left(2);
+    ui.set_cal_title("Décembre 2026".into());
+    ui.set_cal_weekdays(slint::ModelRc::new(slint::VecModel::from(
+        ["L", "M", "M", "J", "V", "S", "D"].iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>(),
+    )));
+    // December 2026 starts on a Tuesday
+    let days: Vec<CalDay> = (0..35)
+        .map(|i: i32| {
+            let d = i; // 0 = Mon 30 Nov
+            let (day, in_month) = if d == 0 { (30, false) } else if d <= 31 { (d, true) } else { (d - 31, false) };
+            CalDay { day, in_month, today: in_month && day == 11 }
+        })
+        .collect();
+    ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days)));
+
+    // rings on the closed pill: focus, timer, timer nearly done, timer done
+    ui.set_focus_active(true);
+    ui.set_focus_until("14:30".into());
+    ui.set_focus_frac(0.3);
+    advance(600);
+    snap("ring-focus");
+    ui.set_focus_active(false);
+    ui.set_timer_active(true);
+    ui.set_timer_text("16:12".into());
+    ui.set_timer_frac(0.35);
+    advance(600);
+    snap("ring-timer");
+    ui.set_timer_frac(0.93);
+    ui.set_timer_text("1:44".into());
+    advance(600);
+    snap("ring-late");
+    ui.set_timer_active(false);
+    ui.set_timer_done(true);
+    advance(600);
+    snap("ring-done");
+    ui.set_timer_done(false);
+    advance(400);
+
+    // hover: the pill reacts at once
+    move_to(pill_c);
+    advance(80);
+    snap("pill-hot");
+    leave();
+    advance(600);
+
     // open the panel
     ui.set_focus_active(true);
     ui.set_focus_until("14:30".into());
@@ -241,6 +298,21 @@ fn main() {
         }
     }
     println!("panel h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    // scroll down the panel
+    let p3 = ui.get_hit_rects().row_data(2).unwrap();
+    let mid = at(p3.x + p3.w / 2.0, 300.0);
+    move_to(mid);
+    for _ in 0..6 {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: mid, delta_x: 0.0, delta_y: -120.0 });
+        advance(60);
+    }
+    advance(400);
+    snap("open-scrolled");
+    for _ in 0..12 {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: mid, delta_x: 0.0, delta_y: 120.0 });
+        advance(30);
+    }
+    advance(400);
     // timer view
     ui.set_timer_active(true);
     ui.set_timer_text("24:52".into());

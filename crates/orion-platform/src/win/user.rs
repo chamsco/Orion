@@ -92,3 +92,36 @@ pub fn chime() {
     }
 }
 
+
+/// The account picture, as square RGBA (`size` px), if Windows has one.
+/// Windows keeps it in `.accountpicture-ms` files (JPEG/PNG inside) under
+/// the user's roaming profile; the biggest image inside is used.
+pub fn account_picture(size: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let dir = std::path::PathBuf::from(appdata).join("Microsoft\\Windows\\AccountPictures");
+    let newest = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("accountpicture-ms")))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
+    let bytes = std::fs::read(newest.path()).ok()?;
+    let mut best: Option<image::DynamicImage> = None;
+    // Find every embedded JPEG (FF D8 FF) or PNG and decode from there.
+    let mut i = 0;
+    while i + 8 < bytes.len() {
+        let jpeg = bytes[i] == 0xFF && bytes[i + 1] == 0xD8 && bytes[i + 2] == 0xFF;
+        let png = bytes[i..].starts_with(&[0x89, b'P', b'N', b'G']);
+        if jpeg || png {
+            if let Ok(img) = image::load_from_memory(&bytes[i..]) {
+                if best.as_ref().is_none_or(|b| img.width() > b.width()) {
+                    best = Some(img);
+                }
+            }
+        }
+        i += 1;
+    }
+    let img = best?;
+    let s = img.width().min(img.height());
+    let sq = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).thumbnail(size, size).to_rgba8();
+    Some((sq.width(), sq.height(), sq.into_raw()))
+}
