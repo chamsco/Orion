@@ -569,6 +569,37 @@ fn main() {
     advance(600);
     snap("idle-nomedia");
 
+    // Alt+Tab: the open windows hang from the pill
+    if only.as_deref().map_or(true, |o| o.starts_with("alt-tab")) {
+        let wins = [
+            ("Orion v7 — Claude", "Claude", 5usize),
+            ("Highguard startup failure diag…", "OpenCode", 1),
+            ("Zikzlol - Twitch — Zen Browser", "Zen", 6),
+            ("orion-v2-win64 : Explorateur de fichiers", "File Explorer · minimised", 9),
+            ("README.md — Zed", "Zed · minimised", 0),
+            ("Gestionnaire des tâches", "Task Manager · minimised", 8),
+            ("#general-chat | CelTheWitch", "Discord · minimised", 7),
+            ("Windows PowerShell", "Terminal · minimised", 4),
+        ];
+        ui.set_switch_items(slint::ModelRc::new(slint::VecModel::from(
+            wins.iter()
+                .map(|(t, sub, c)| SwitchItem { title: (*t).into(), sub: (*sub).into(), icon: solid(40, 40, colors[*c]), has_icon: true })
+                .collect::<Vec<_>>(),
+        )));
+        ui.set_switch_sel(1);
+        ui.set_switch_open(true);
+        advance(120);
+        snap("alt-tab-opening");
+        advance(600);
+        snap("alt-tab");
+        ui.set_switch_sel(5);
+        advance(200);
+        snap("alt-tab-sel6");
+        ui.set_switch_open(false);
+        advance(600);
+        snap("alt-tab-closed");
+    }
+
     // settings hanging from the pill
     if only.as_deref().map_or(true, |o| o.starts_with("settings")) {
         ui.set_pill_open(false);

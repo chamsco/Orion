@@ -4,15 +4,23 @@
 //! open its own Start menu, the release is sent on, and Orion is told.
 //! Every combination (Win+E, Win+Shift+S, ...) passes untouched.
 //!
+//! The same hook runs Orion's Alt+Tab: while Alt is held, Tab (and the
+//! arrows, 1-9, Delete, Esc) are kept from the system and handed to Orion as
+//! `SwitchKey`s; letting go of Alt picks the window. The Alt release is
+//! masked like the Windows key's, so the app in front does not open its
+//! menu bar.
+//!
 //! The hook is only installed while it is needed and is removed in game
 //! mode: anti-cheat software watches for keyboard hooks.
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_LWIN, VK_RWIN,
+    GetAsyncKeyState, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
+    VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -23,6 +31,50 @@ static OTHER: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 const WM_RELEASE_WIN: u32 = WM_APP + 7;
+const WM_RELEASE_ALT: u32 = WM_APP + 8;
+
+/// What the Windows key does: open Orion's Start (else it passes through).
+static WIN_ON: AtomicBool = AtomicBool::new(true);
+/// Alt+Tab goes to Orion.
+static TAB_ON: AtomicBool = AtomicBool::new(false);
+static ALT_DOWN: AtomicBool = AtomicBool::new(false);
+/// The switcher is up (Alt still held).
+static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// The next Alt release must be masked (a Tab was taken while it was held).
+static MASK_ALT: AtomicBool = AtomicBool::new(false);
+static KEYS: Mutex<Vec<SwitchKey>> = Mutex::new(Vec::new());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchKey {
+    Next,
+    Prev,
+    Up,
+    Down,
+    /// 1-9: pick that window at once.
+    Jump(u8),
+    /// Delete: close the selected window.
+    Close,
+    Cancel,
+    /// Alt let go: switch to the selection.
+    Commit,
+}
+
+/// Keys for the switcher since the last call, oldest first.
+pub fn take_switch() -> Vec<SwitchKey> {
+    std::mem::take(&mut *KEYS.lock().unwrap())
+}
+
+/// Which of the two jobs the hook does. Uninstall it when neither is on.
+pub fn set_modes(win_key: bool, alt_tab: bool) {
+    WIN_ON.store(win_key, Ordering::SeqCst);
+    TAB_ON.store(alt_tab, Ordering::SeqCst);
+}
+
+fn push(k: SwitchKey) {
+    if let Ok(mut v) = KEYS.lock() {
+        v.push(k);
+    }
+}
 const MASK_KEY: u16 = 0xE8;
 
 pub fn take_tap() -> bool {
@@ -39,7 +91,54 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let injected = k.flags.0 & LLKHF_INJECTED.0 != 0;
         let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let is_win = k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32;
-        if !injected {
+        let vk = k.vkCode as u16;
+        let is_alt = vk == VK_MENU.0 || vk == VK_LMENU.0 || vk == VK_RMENU.0;
+        if !injected && is_alt {
+            if down {
+                ALT_DOWN.store(true, Ordering::SeqCst);
+            } else {
+                ALT_DOWN.store(false, Ordering::SeqCst);
+                if SWITCHING.swap(false, Ordering::SeqCst) {
+                    push(SwitchKey::Commit);
+                }
+                if MASK_ALT.swap(false, Ordering::SeqCst) {
+                    let t = THREAD.load(Ordering::SeqCst);
+                    unsafe {
+                        let _ = PostThreadMessageW(t, WM_RELEASE_ALT, WPARAM(vk as usize), LPARAM(0));
+                    }
+                    return LRESULT(1);
+                }
+            }
+        } else if !injected && TAB_ON.load(Ordering::SeqCst) && ALT_DOWN.load(Ordering::SeqCst) && (vk == VK_TAB.0 || SWITCHING.load(Ordering::SeqCst)) {
+            // Alt+Tab, and the keys that steer the switcher while it is up
+            let shift = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) } < 0;
+            let key = match vk {
+                v if v == VK_TAB.0 => Some(if shift { SwitchKey::Prev } else { SwitchKey::Next }),
+                v if v == VK_RIGHT.0 => Some(SwitchKey::Next),
+                v if v == VK_LEFT.0 => Some(SwitchKey::Prev),
+                v if v == VK_UP.0 => Some(SwitchKey::Up),
+                v if v == VK_DOWN.0 => Some(SwitchKey::Down),
+                v if v == VK_DELETE.0 => Some(SwitchKey::Close),
+                v if v == VK_ESCAPE.0 => Some(SwitchKey::Cancel),
+                v @ 0x31..=0x39 => Some(SwitchKey::Jump((v - 0x30) as u8)),
+                _ => None,
+            };
+            if let Some(key) = key {
+                if down {
+                    MASK_ALT.store(true, Ordering::SeqCst);
+                    if key == SwitchKey::Cancel {
+                        SWITCHING.store(false, Ordering::SeqCst);
+                    } else if !matches!(key, SwitchKey::Jump(_)) {
+                        SWITCHING.store(true, Ordering::SeqCst);
+                    } else {
+                        SWITCHING.store(false, Ordering::SeqCst);
+                    }
+                    push(key);
+                }
+                return LRESULT(1);
+            }
+        }
+        if !injected && WIN_ON.load(Ordering::SeqCst) {
             if is_win && down {
                 if !WIN_DOWN.swap(true, Ordering::SeqCst) {
                     OTHER.store(false, Ordering::SeqCst);
@@ -94,6 +193,12 @@ pub fn install() {
         THREAD.store(me, Ordering::SeqCst);
         tracing::info!("winkey: hook installed");
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_RELEASE_ALT {
+                let vk = m.wParam.0 as u16;
+                let seq = [key(MASK_KEY, false, false), key(MASK_KEY, true, false), key(vk, true, vk == VK_RMENU.0)];
+                SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+                continue;
+            }
             if m.message == WM_RELEASE_WIN {
                 let vk = m.wParam.0 as u16;
                 let seq = [key(MASK_KEY, false, false), key(MASK_KEY, true, false), key(vk, true, true)];
@@ -105,6 +210,9 @@ pub fn install() {
         }
         let _ = UnhookWindowsHookEx(h);
         WIN_DOWN.store(false, Ordering::SeqCst);
+        ALT_DOWN.store(false, Ordering::SeqCst);
+        SWITCHING.store(false, Ordering::SeqCst);
+        MASK_ALT.store(false, Ordering::SeqCst);
         THREAD.store(0, Ordering::SeqCst);
         RUNNING.store(false, Ordering::SeqCst);
         tracing::info!("winkey: hook removed");

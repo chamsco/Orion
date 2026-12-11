@@ -255,6 +255,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> hide-taskbar;
     in-out property <bool> reserve-top;
     in-out property <bool> orion-start;
+    in-out property <bool> alt-tab;
     // Islands
     in-out property <bool> peek-on-hover;
     in-out property <bool> tray-icons;
@@ -575,6 +576,15 @@ export component SettingsWindow inherits Window {
                         help: "The Windows key and the Start button open Orion's own Start. Off: the Windows Start menu.";
                         Toggle {
                             on <=> root.orion-start;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Orion Alt+Tab";
+                        help: "Alt+Tab shows your windows under the pill with live previews. Off while a game is in front.";
+                        Toggle {
+                            on <=> root.alt-tab;
                             toggled => { root.changed(); }
                         }
                     }

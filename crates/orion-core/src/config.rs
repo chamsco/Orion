@@ -38,6 +38,8 @@ pub struct ShellConfig {
     /// The Start button opens Orion's own Start (search, pinned, recent).
     /// Off: it opens the Windows Start menu.
     pub orion_start: bool,
+    /// Alt+Tab opens Orion's window switcher (off in game mode).
+    pub alt_tab: bool,
     /// Resting the pointer on an island shows a small peek. Off: only a
     /// click opens anything.
     pub peek_on_hover: bool,
@@ -200,7 +202,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, peek_on_hover: true, tray_icons: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, peek_on_hover: true, tray_icons: true }
     }
 }
 impl Default for AppsConfig {

@@ -9,7 +9,7 @@ const APPS_MAX: [u32; 5] = [6, 8, 10, 14, 0];
 /// Words that find each page, in page order (General, Islands, Appearance,
 /// Home panel, Search, Games, About).
 const PAGE_WORDS: [&str; 7] = [
-    "general start windows sign in name greeting taskbar hide replace reserve maximised orion start key",
+    "general start windows sign in name greeting taskbar hide replace reserve maximised orion start key alt tab switcher",
     "islands peek hover background tray icons memory ram wallpaper pill apps shown recent do not disturb dnd",
     "appearance colours colors wallpaper accent theme tint",
     "home panel layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
@@ -78,6 +78,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_hide_taskbar(cfg.shell.hide_taskbar);
     ui.set_reserve_top(cfg.shell.reserve_top);
     ui.set_orion_start(cfg.shell.orion_start);
+    ui.set_alt_tab(cfg.shell.alt_tab);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
     ui.set_tray_icons(cfg.shell.tray_icons);
     ui.set_show_memory(cfg.appearance.show_memory);
@@ -110,6 +111,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.hide_taskbar = ui.get_hide_taskbar();
     c.shell.reserve_top = ui.get_reserve_top();
     c.shell.orion_start = ui.get_orion_start();
+    c.shell.alt_tab = ui.get_alt_tab();
     c.shell.peek_on_hover = ui.get_peek_on_hover();
     c.shell.tray_icons = ui.get_tray_icons();
     c.appearance.show_memory = ui.get_show_memory();

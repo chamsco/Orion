@@ -63,6 +63,9 @@ struct Bar {
     hits: Vec<Hit>,
     /// Windows shown in the window peek, and their live previews.
     peek: Vec<(RawHwnd, bool)>,
+    /// Alt+Tab: the windows shown, in order.
+    switch: Vec<RawHwnd>,
+    switch_at: Option<Instant>,
     thumbs: Thumbs,
     /// The overlay currently takes the keyboard (Start, the to-do box);
     /// it has had focus since; the window to give focus back to.
@@ -167,6 +170,8 @@ struct App {
     apps_key: Vec<(String, usize, bool)>,
     apps_model: Vec<AppItem>,
     icons: HashMap<String, Option<Image>>,
+    /// Program names by exe (lowercase), for the switcher.
+    exe_names: HashMap<String, String>,
     media: MediaHandle,
     media_rev: u64,
     media_pos: (u64, Instant),
@@ -379,6 +384,7 @@ pub fn run() {
         apps_key: Vec::new(),
         apps_model: Vec::new(),
         icons: HashMap::new(),
+        exe_names: HashMap::new(),
         media: media::spawn(),
         media_rev: u64::MAX,
         media_pos: (0, Instant::now()),
@@ -697,6 +703,25 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
             })
         });
         let w = weak.clone();
+        let me = ui.as_weak();
+        ui.on_switch_pick(move |k| {
+            let Some(ui) = me.upgrade() else { return };
+            ui.set_switch_sel(k);
+            with_app(&w, |app| {
+                if let Some(i) = app.bars.iter().position(|b| b.ui.get_switch_open()) {
+                    switch_commit(app, i);
+                }
+            });
+        });
+        let w = weak.clone();
+        ui.on_switch_close_win(move |k| {
+            with_app(&w, |app| {
+                if let Some(i) = app.bars.iter().position(|b| b.ui.get_switch_open()) {
+                    switch_close_win(app, i, k);
+                }
+            });
+        });
+        let w = weak.clone();
         ui.on_start_action(move |i, k| with_app(&w, |app| start_action(app, i as usize, k as usize)));
         let w = weak.clone();
         let me = ui.as_weak();
@@ -971,6 +996,8 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         rect: (0, 0, 0, 0),
         hits: Vec::new(),
         peek: Vec::new(),
+        switch: Vec::new(),
+        switch_at: None,
         thumbs: Thumbs::default(),
         kb_on: false,
         start_focused: false,
@@ -1235,7 +1262,8 @@ fn keyboard(bar: &mut Bar, on: bool) {
 /// Install the Windows-key hook only while Orion's Start is wanted and no
 /// game is running (anti-cheat software watches for keyboard hooks).
 fn update_winkey(app: &App) {
-    let want = app.cfg.shell.orion_start && !app.game;
+    winkey::set_modes(app.cfg.shell.orion_start, app.cfg.shell.alt_tab);
+    let want = (app.cfg.shell.orion_start || app.cfg.shell.alt_tab) && !app.game;
     if want && !winkey::installed() {
         winkey::install();
     } else if !want && winkey::installed() {
@@ -1313,11 +1341,13 @@ fn tick_region(shared: &Shared) {
         }
     }
 
+    tick_switcher(app);
+
     // A click outside every island closes open menus and panels (the
     // overlay never sees those clicks, they go to the app underneath).
     let anything_open = app.bars.iter().any(|b| {
         let u = &b.ui;
-        u.get_menu_open() || u.get_pill_open() || u.get_qs_open() || u.get_start_open() || u.get_wins_open()
+        u.get_menu_open() || u.get_pill_open() || u.get_qs_open() || u.get_start_open() || u.get_wins_open() || u.get_switch_open()
     });
     let down = anything_open && user::mouse_down();
     if down && !app.mouse_was_down {
@@ -1334,6 +1364,7 @@ fn tick_region(shared: &Shared) {
                 b.ui.set_panel_view(0);
                 b.ui.set_qs_open(false);
                 b.ui.invoke_hide_wins();
+                b.ui.set_switch_open(false);
                 if b.ui.get_start_open() {
                     b.ui.invoke_close_start();
                 }
@@ -2407,10 +2438,143 @@ fn set_peek_model(app: &mut App, idx: usize, ui: &BarWindow, i: usize) {
     ui.set_wins(slint::ModelRc::new(slint::VecModel::from(items)));
 }
 
-/// Live previews in the peek's cards, once the peek has settled.
+// ---------------------------------------------------------------- Alt+Tab
+
+/// Keys from the hook: open the switcher, move the selection, pick.
+fn tick_switcher(app: &mut App) {
+    let keys = winkey::take_switch();
+    if keys.is_empty() || app.game || app.bars.is_empty() {
+        return;
+    }
+    let i = app.bars.iter().position(|b| b.ui.get_switch_open()).unwrap_or_else(|| {
+        let (cx, cy) = user::cursor();
+        app.bars.iter().position(|b| cx >= b.mon.x && cx < b.mon.x + b.mon.w && cy >= b.mon.y && cy < b.mon.y + b.mon.h).unwrap_or(0)
+    });
+    for k in keys {
+        let open = app.bars[i].ui.get_switch_open();
+        let n = app.bars[i].switch.len() as i32;
+        let cols = app.bars[i].ui.get_switch_cols().max(1);
+        let sel = app.bars[i].ui.get_switch_sel();
+        let set = |app: &App, v: i32| app.bars[i].ui.set_switch_sel(v);
+        use winkey::SwitchKey as K;
+        match k {
+            K::Next | K::Prev if !open => open_switcher(app, i, k == K::Next),
+            _ if !open => {}
+            K::Next if n > 0 => set(app, (sel + 1) % n),
+            K::Prev if n > 0 => set(app, (sel + n - 1) % n),
+            K::Up if sel >= cols => set(app, sel - cols),
+            K::Down if sel + cols < n => set(app, sel + cols),
+            K::Jump(d) => {
+                if (d as i32) <= n {
+                    set(app, d as i32 - 1);
+                    switch_commit(app, i);
+                } else {
+                    switch_close(app, i);
+                }
+            }
+            K::Close => switch_close_win(app, i, sel),
+            K::Cancel => switch_close(app, i),
+            K::Commit => switch_commit(app, i),
+            _ => {}
+        }
+    }
+}
+
+fn open_switcher(app: &mut App, i: usize, forward: bool) {
+    let list = apps::list_windows();
+    for b in &app.bars {
+        b.ui.invoke_close_menu();
+        b.ui.set_pill_open(false);
+        b.ui.set_qs_open(false);
+        b.ui.invoke_hide_wins();
+        if b.ui.get_start_open() {
+            b.ui.invoke_close_start();
+        }
+    }
+    let n = list.len() as i32;
+    app.bars[i].switch = list.iter().map(|w| w.hwnd).collect();
+    let items: Vec<SwitchItem> = list
+        .iter()
+        .map(|w| {
+            let key = w.exe.to_lowercase();
+            let icon = app.icons.entry(key.clone()).or_insert_with(|| apps::icon_rgba(&w.exe).map(|i| rgba_image(i.width, i.height, &i.rgba))).clone();
+            let name = app.exe_names.entry(key).or_insert_with(|| procmem::describe(&w.exe)).clone();
+            let sub = if w.minimized { format!("{name} · minimised") } else { name };
+            SwitchItem { title: w.title.clone().into(), sub: sub.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+        })
+        .collect();
+    let ui = &app.bars[i].ui;
+    ui.set_switch_items(slint::ModelRc::new(slint::VecModel::from(items)));
+    ui.set_switch_sel(if n <= 1 { 0 } else if forward { 1 } else { n - 1 });
+    ui.set_switch_open(true);
+    app.bars[i].switch_at = Some(Instant::now());
+}
+
+fn switch_close(app: &mut App, i: usize) {
+    app.bars[i].ui.set_switch_open(false);
+    app.bars[i].switch.clear();
+}
+
+fn switch_commit(app: &mut App, i: usize) {
+    let sel = app.bars[i].ui.get_switch_sel().max(0) as usize;
+    if let Some(&h) = app.bars[i].switch.get(sel) {
+        apps::activate(h);
+    }
+    switch_close(app, i);
+}
+
+fn switch_close_win(app: &mut App, i: usize, k: i32) {
+    let b = &mut app.bars[i];
+    let k = k.max(0) as usize;
+    if k >= b.switch.len() {
+        return;
+    }
+    user::close_window(b.switch.remove(k));
+    let items = b.ui.get_switch_items();
+    let mut v: Vec<SwitchItem> = items.iter().collect();
+    if k < v.len() {
+        v.remove(k);
+    }
+    let n = v.len() as i32;
+    b.ui.set_switch_items(slint::ModelRc::new(slint::VecModel::from(v)));
+    b.ui.set_switch_sel(b.ui.get_switch_sel().min(n - 1).max(0));
+}
+
+/// Live previews in the peek's cards, once the peek has settled; or in the
+/// Alt+Tab cards while that is up.
 fn sync_thumbs(bar: &mut Bar) {
     let Some(dest) = bar.hwnd else { return };
     let ui = &bar.ui;
+    if !ui.get_switch_open() {
+        bar.switch_at = None;
+    }
+    if ui.get_switch_open() && !bar.switch.is_empty() {
+        // let the card open first; the previews sit on top of it
+        if bar.switch_at.is_some_and(|t| t.elapsed() < Duration::from_millis(220)) {
+            bar.thumbs.sync(dest, &[]);
+            return;
+        }
+        let (x0, y0) = (ui.get_switch_x_t(), ui.get_switch_y_t());
+        let cols = ui.get_switch_cols().max(1) as usize;
+        let (cw, th, gap, pad) = (ui.get_sw_card(), ui.get_sw_thumb(), ui.get_sw_gap(), ui.get_sw_pad());
+        let ch = th + 46.0;
+        let s = bar.scale;
+        let wanted: Vec<(RawHwnd, (i32, i32, i32, i32))> = bar
+            .switch
+            .iter()
+            .enumerate()
+            .take(cols * 3)
+            .map(|(k, &h)| {
+                let (c, r) = ((k % cols) as f32, (k / cols) as f32);
+                let x = x0 + pad + c * (cw + gap) + 6.0;
+                let y = y0 + pad + r * (ch + gap) + 6.0;
+                let (w, hh) = (cw - 12.0, th - 12.0);
+                (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
+            })
+            .collect();
+        bar.thumbs.sync(dest, &wanted);
+        return;
+    }
     if !(ui.get_wins_open() && ui.get_wins_ready()) || bar.peek.is_empty() {
         bar.thumbs.sync(dest, &[]);
         return;
