@@ -489,6 +489,45 @@ fn main() {
     advance(200);
     snap("menu-memory");
     ui.invoke_close_menu();
+    advance(200);
+    // app icon menu (Capy)
+    let ax = ui.get_hit_rects().row_data(3).unwrap().x;
+    click(at(ax + 8.0 + 4.0 * 28.0 + 14.0, 20.0), PointerEventButton::Right);
+    advance(200);
+    snap("menu-app");
+    ui.invoke_close_menu();
+    // wallpaper pill: peek, then the picker
+    let grad = |a: [u8; 3], b: [u8; 3]| {
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(160, 90);
+        for (k, p) in buf.make_mut_slice().iter_mut().enumerate() {
+            let t = (k % 160) as f32 / 160.0 * 0.6 + (k / 160) as f32 / 90.0 * 0.4;
+            let m = |i: usize| (a[i] as f32 * (1.0 - t) + b[i] as f32 * t) as u8;
+            *p = Rgba8Pixel { r: m(0), g: m(1), b: m(2), a: 255 };
+        }
+        Image::from_rgba8(buf)
+    };
+    ui.set_wp_thumb(grad([120, 190, 240], [90, 160, 90]));
+    ui.set_has_wp_thumb(true);
+    ui.set_wp_name("Bloom (Windows)".into());
+    let pal = [([30, 60, 140], [200, 80, 160]), ([20, 20, 30], [90, 90, 140]), ([240, 180, 90], [200, 60, 60]), ([30, 120, 100], [200, 230, 160]), ([60, 30, 90], [20, 10, 30]), ([120, 190, 240], [90, 160, 90]), ([200, 200, 210], [120, 130, 150])];
+    ui.set_wp_list(slint::ModelRc::new(slint::VecModel::from(
+        pal.iter().enumerate().map(|(i, (a, b))| WpItem { thumb: grad(*a, *b), has_thumb: true, name: format!("Wallpaper {i}").into(), current: i == 5 }).collect::<Vec<_>>(),
+    )));
+    advance(600);
+    snap("idle-centred");
+    let wr = ui.get_hit_rects().row_data(8).unwrap();
+    move_to(at(wr.x + 20.0, 20.0));
+    advance(300);
+    snap("warm-wp");
+    advance(700);
+    snap("wp-peek");
+    click(at(wr.x + 20.0, 20.0), PointerEventButton::Left);
+    snap("warm-wp2");
+    advance(800);
+    snap("wp-picker");
+    ui.set_wp_card(0);
+    leave();
+    advance(800);
     // no media at all
     ui.set_has_media(false);
     ui.set_timer_active(false);

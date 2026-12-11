@@ -27,6 +27,14 @@ export struct MemApp {
     has-icon: bool,
 }
 
+// A wallpaper in the picker.
+export struct WpItem {
+    thumb: image,
+    has-thumb: bool,
+    name: string,
+    current: bool,
+}
+
 export struct WinItem {
     title: string,
     icon: image,

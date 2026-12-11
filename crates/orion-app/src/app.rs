@@ -212,6 +212,13 @@ struct App {
     procmem_rev: u64,
     calendar: calendar::Handle,
     tray_rev: u64,
+    wp_lib: Arc<Mutex<WpLib>>,
+    wp_lib_rev: u64,
+    wp_paths: Vec<std::path::PathBuf>,
+    wp_added: Arc<Mutex<Option<String>>>,
+    /// When each app (lowercase exe path) was last in front, as a tick count.
+    last_used: HashMap<String, u64>,
+    use_tick: u64,
     tray_icons: Vec<tray::TrayIcon>,
     tray_imgs: HashMap<(isize, u32, u64), Image>,
     cal_rev: u64,
@@ -385,6 +392,12 @@ pub fn run() {
         procmem_rev: 0,
         calendar: cal_handle,
         tray_rev: u64::MAX,
+        wp_lib: Arc::default(),
+        wp_lib_rev: 0,
+        wp_paths: Vec::new(),
+        wp_added: Arc::default(),
+        last_used: HashMap::new(),
+        use_tick: 0,
         tray_icons: Vec::new(),
         tray_imgs: HashMap::new(),
         cal_rev: 0,
@@ -406,6 +419,7 @@ pub fn run() {
         picture_shown: false,
     }));
     settings::init(&app);
+    load_wallpapers(&app.borrow(), false);
 
     sync_monitors(&app);
     notify::request_access();
@@ -500,6 +514,7 @@ fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
     ui.set_show_notifs(cfg.panel.show_notifs);
     ui.set_show_cal(cfg.panel.show_calendar);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
+    ui.set_wp_visible(cfg.appearance.show_wallpaper);
 }
 
 /// Run `f` with the app state, unless it is busy (re-entrant UI callback).
@@ -801,6 +816,36 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_cal_shift(move |d| {
             with_app(&w, |app| {
                 app.cal_offset = if d == 0 { 0 } else { app.cal_offset + d };
+            })
+        });
+        let w = weak.clone();
+        ui.on_wp_opened(move || with_app(&w, |app| load_wallpapers(app, true)));
+        let w = weak.clone();
+        ui.on_wp_pick(move |i| {
+            with_app(&w, |app| {
+                if let Some(p) = app.wp_paths.get(i as usize).cloned() {
+                    let lib = app.wp_lib.clone();
+                    std::thread::spawn(move || {
+                        if wallpaper::set(&p.to_string_lossy()) {
+                            let cur = wallpaper::current_thumbnail(160, 90);
+                            let mut l = lib.lock().unwrap();
+                            l.current = cur;
+                            l.rev += 1;
+                        }
+                    });
+                    app.wp_next = Instant::now() + Duration::from_millis(800);
+                }
+            })
+        });
+        let w = weak.clone();
+        ui.on_wp_add(move || {
+            with_app(&w, |app| {
+                let out = app.wp_added.clone();
+                std::thread::spawn(move || {
+                    if let Some(p) = wallpaper::pick_file() {
+                        *out.lock().unwrap() = Some(p);
+                    }
+                });
             })
         });
         let w = weak.clone();
@@ -1485,6 +1530,7 @@ fn tick_texts(shared: &Shared) {
     tick_lists(app);
     tick_memory_card(app);
     tick_tray(app);
+    tick_wallpaper_pill(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -1616,6 +1662,99 @@ fn set_agenda(app: &App, events: &[ical::Event]) {
     for b in &app.bars {
         b.ui.set_agenda(model.clone());
         b.ui.set_has_calendars(has);
+    }
+}
+
+type Rgba8 = (u32, u32, Vec<u8>);
+
+#[derive(Default)]
+struct WpLib {
+    rev: u64,
+    current: Option<(std::path::PathBuf, Rgba8)>,
+    list: Vec<(std::path::PathBuf, Option<Rgba8>)>,
+}
+
+/// Read the current wallpaper's thumbnail, and the picker's list too.
+fn load_wallpapers(app: &App, with_list: bool) {
+    let lib = app.wp_lib.clone();
+    let extra = app.cfg.appearance.wallpapers.clone();
+    std::thread::spawn(move || {
+        let cur = wallpaper::current_thumbnail(160, 90);
+        let list = with_list.then(|| {
+            wallpaper::library(&extra)
+                .into_iter()
+                .map(|p| {
+                    let t = wallpaper::thumbnail(&p, 240, 135);
+                    (p, t)
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut l = lib.lock().unwrap();
+        l.current = cur;
+        if let Some(list) = list {
+            l.list = list;
+        }
+        l.rev += 1;
+    });
+}
+
+fn pretty_file(p: &std::path::Path) -> String {
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    if stem.eq_ignore_ascii_case("TranscodedWallpaper") {
+        return "Current wallpaper".into();
+    }
+    let parent = p.parent().and_then(|d| d.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let s = stem.replace(['_', '-'], " ");
+    if parent.is_empty() { s } else { format!("{s} · {parent}") }
+}
+
+/// The wallpaper pill: thumbnails when they change, a picture you added.
+fn tick_wallpaper_pill(app: &mut App) {
+    let added = app.wp_added.lock().unwrap().take();
+    if let Some(added) = added {
+        if !app.cfg.appearance.wallpapers.contains(&added) {
+            app.cfg.appearance.wallpapers.push(added.clone());
+            save_config(app);
+        }
+        std::thread::spawn(move || {
+            wallpaper::set(&added);
+        });
+        app.wp_next = Instant::now() + Duration::from_millis(800);
+        load_wallpapers(app, true);
+    }
+    let rev = app.wp_lib.lock().unwrap().rev;
+    if rev == app.wp_lib_rev {
+        return;
+    }
+    app.wp_lib_rev = rev;
+    let l = app.wp_lib.lock().unwrap();
+    let cur_path = l.current.as_ref().map(|c| c.0.to_string_lossy().to_lowercase());
+    let thumb = l.current.as_ref().map(|(_, (w, h, px))| rgba_image(*w, *h, px));
+    let name = l.current.as_ref().map(|(p, _)| pretty_file(p)).unwrap_or_default();
+    let items: Vec<WpItem> = l
+        .list
+        .iter()
+        .map(|(p, t)| {
+            let img = t.as_ref().map(|(w, h, px)| rgba_image(*w, *h, px));
+            WpItem {
+                has_thumb: img.is_some(),
+                thumb: img.unwrap_or_default(),
+                name: pretty_file(p).into(),
+                current: cur_path.as_deref() == Some(p.to_string_lossy().to_lowercase().as_str()),
+            }
+        })
+        .collect();
+    let paths: Vec<std::path::PathBuf> = l.list.iter().map(|(p, _)| p.clone()).collect();
+    drop(l);
+    app.wp_paths = paths;
+    let model = slint::ModelRc::new(slint::VecModel::from(items));
+    for b in &app.bars {
+        b.ui.set_has_wp_thumb(thumb.is_some());
+        if let Some(t) = &thumb {
+            b.ui.set_wp_thumb(t.clone());
+        }
+        b.ui.set_wp_name(name.clone().into());
+        b.ui.set_wp_list(model.clone());
     }
 }
 
@@ -1975,6 +2114,7 @@ fn update_game_mode(app: &mut App) {
             b.ui.set_qs_open(false);
             b.ui.invoke_hide_wins();
             b.ui.set_mem_card(0);
+            b.ui.set_wp_card(0);
             if b.ui.get_start_open() {
                 b.ui.invoke_close_start();
             }
@@ -2022,6 +2162,34 @@ fn refresh_apps(app: &mut App) {
             let name = pretty_name(&o.exe, &o.title);
             entries.push((Entry { exe: o.exe.clone(), hwnds: windows_of(&o.exe), pinned: false, target: None }, name, None));
         }
+    }
+    // Only the most recently used apps fit: remember who is in front, keep
+    // the top `max_shown`, in their usual order.
+    if let Some(f) = fg.as_deref() {
+        if let Some((e, _, _)) = entries.iter().find(|(e, _, _)| file_name_lower(&e.exe) == f) {
+            let k = e.exe.to_lowercase();
+            if app.last_used.get(&k).copied().unwrap_or(0) != app.use_tick {
+                app.use_tick += 1;
+                app.last_used.insert(k, app.use_tick);
+            }
+        }
+    }
+    let max = app.cfg.apps.max_shown as usize;
+    if max > 0 && entries.len() > max {
+        let score = |e: &Entry| -> u64 {
+            let used = app.last_used.get(&e.exe.to_lowercase()).copied().unwrap_or(0);
+            // used apps first, then running ones, then pinned ones
+            used * 4 + if e.hwnds.is_empty() { 0 } else { 2 } + if e.pinned { 1 } else { 0 }
+        };
+        let mut order: Vec<usize> = (0..entries.len()).collect();
+        order.sort_by(|&a, &b| score(&entries[b].0).cmp(&score(&entries[a].0)).then(a.cmp(&b)));
+        let keep: HashSet<usize> = order.into_iter().take(max).collect();
+        let mut i = 0;
+        entries.retain(|_| {
+            let k = keep.contains(&i);
+            i += 1;
+            k
+        });
     }
     let key: Vec<(String, usize, bool)> = entries
         .iter()
@@ -2393,6 +2561,7 @@ fn update_wallpaper(app: &mut App) {
         if key != app.wp_key {
             app.wp_key = key;
             app.theme = Theme::from_accent(r, g, b);
+            load_wallpapers(app, false);
             tracing::info!("theme from wallpaper colour ({r}, {g}, {b})");
             for bar in &app.bars {
                 apply_theme(&bar.ui, &app.theme);

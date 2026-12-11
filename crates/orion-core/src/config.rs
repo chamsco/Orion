@@ -53,6 +53,9 @@ pub struct AppsConfig {
     /// Show the Windows taskbar's pinned apps (until the bar's own list is
     /// changed from its menu, which copies them into `pinned`).
     pub from_taskbar: bool,
+    /// At most this many apps on the island: the most recently used ones
+    /// (0: all of them).
+    pub max_shown: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,6 +79,10 @@ pub struct AppearanceConfig {
     pub name: String,
     /// Show the memory island.
     pub show_memory: bool,
+    /// Show the wallpaper pill right of the apps.
+    pub show_wallpaper: bool,
+    /// Pictures you added to the wallpaper picker.
+    pub wallpapers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -198,7 +205,7 @@ impl Default for ShellConfig {
 }
 impl Default for AppsConfig {
     fn default() -> Self {
-        Self { pinned: Vec::new(), from_taskbar: true }
+        Self { pinned: Vec::new(), from_taskbar: true, max_shown: 10 }
     }
 }
 impl Default for GameModeConfig {
@@ -216,7 +223,14 @@ impl Default for GameModeConfig {
 }
 impl Default for AppearanceConfig {
     fn default() -> Self {
-        Self { wallpaper_colors: true, accent: "#8ab4ff".into(), name: String::new(), show_memory: true }
+        Self {
+            wallpaper_colors: true,
+            accent: "#8ab4ff".into(),
+            name: String::new(),
+            show_memory: true,
+            show_wallpaper: true,
+            wallpapers: Vec::new(),
+        }
     }
 }
 impl Default for WeatherConfig {

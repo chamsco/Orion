@@ -55,3 +55,81 @@ pub fn main_color() -> Option<((u8, u8, u8), String)> {
     tracing::warn!("no readable wallpaper among {candidates:?}");
     None
 }
+
+/// Put a picture on the desktop (every monitor), and remember it.
+pub fn set(path: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER};
+    let w = super::wide(path);
+    unsafe {
+        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(w.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE).is_ok()
+    }
+}
+
+fn is_picture(p: &std::path::Path) -> bool {
+    matches!(
+        p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("jpg" | "jpeg" | "png" | "bmp" | "webp")
+    )
+}
+
+/// Wallpapers to offer: the ones Windows ships, then your own `extra` ones
+/// (newest first). At most 23, so the picker stays one screen.
+pub fn library(extra: &[String]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = extra.iter().rev().map(PathBuf::from).filter(|p| p.exists()).collect();
+    let win = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Web\\Wallpaper");
+    if let Ok(dirs) = std::fs::read_dir(&win) {
+        let mut dirs: Vec<PathBuf> = dirs.flatten().map(|d| d.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for d in dirs {
+            if let Ok(files) = std::fs::read_dir(&d) {
+                let mut f: Vec<PathBuf> = files.flatten().map(|e| e.path()).filter(|p| is_picture(p)).collect();
+                f.sort();
+                out.extend(f);
+            }
+        }
+    }
+    out.dedup();
+    out.truncate(23);
+    out
+}
+
+/// A 16:9 thumbnail (cropped to fill), RGBA8.
+pub fn thumbnail(p: &std::path::Path, w: u32, h: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let t = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
+    Some((t.width(), t.height(), t.into_raw()))
+}
+
+/// Thumbnail of what is on the desktop now.
+pub fn current_thumbnail(w: u32, h: u32) -> Option<(PathBuf, (u32, u32, Vec<u8>))> {
+    for p in path().into_iter().chain(transcoded()) {
+        if let Some(t) = thumbnail(&p, w, h) {
+            return Some((p, t));
+        }
+    }
+    None
+}
+
+/// Ask for a picture with the standard Open dialog. Blocks: call it on its
+/// own thread.
+pub fn pick_file() -> Option<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let filter: Vec<u16> = "Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.webp\0\0".encode_utf16().collect();
+    let title = super::wide("Choose a wallpaper");
+    let mut buf = vec![0u16; 1024];
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut ofn) }.as_bool() {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+}
