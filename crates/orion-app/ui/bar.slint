@@ -203,6 +203,18 @@ export component BarWindow inherits Window {
     property <bool> panel-hover: pill-ta.has-hover || (root.menu-open && menu-ta.has-hover);
     property <bool> qs-hover: status-ta.has-hover || (root.menu-open && menu-ta.has-hover);
     out property <bool> peek: !root.settings-open && !root.pill-open && !root.start-open && !root.menu-open && (root.hover-peek || root.notif-peek);
+    // Start-up: the islands bubble out from behind the pill, the outer
+    // ones a beat later.
+    in-out property <bool> started;
+    property <float> born: root.started ? 1 : 0;
+    property <float> born2: root.started ? 1 : 0;
+    animate born { duration: 620ms; easing: spring(0.32); }
+    animate born2 { delay: 140ms; duration: 680ms; easing: spring(0.32); }
+    Timer {
+        interval: 350ms;
+        running: !root.started;
+        triggered => { root.started = true; }
+    }
     // settings hang from the pill: keep it closed and say where it is
     in property <bool> settings-open;
     out property <length> pill-left: (root.width - root.pill-w-t) / 2 + root.shift-t;
@@ -628,8 +640,8 @@ export component BarWindow inherits Window {
         y: root.top;
         height: root.ih;
         width: root.mem-w-t;
-        x: status.x - (root.mem-shown ? root.gap : 0px) - self.width;
-        opacity: min(1, self.width / 28px);
+        x: status.x - ((root.mem-shown ? root.gap : 0px) + self.width) * root.born2;
+        opacity: min(1, self.width / 28px) * min(1, root.born2 * 2);
         clip: true;
         animate width { duration: 340ms; easing: spring(0.3); }
         mem-row := HorizontalLayout {
@@ -702,9 +714,10 @@ export component BarWindow inherits Window {
         width: root.status-w-t;
         radius: root.status-r-t;
         // right edge stays against the pill, so it grows to the left
-        x: pill.x - (root.status-visible ? root.gap : 0px) - self.width;
+        // (at start-up it slides out from behind the pill)
+        x: pill.x - ((root.status-visible ? root.gap : 0px) + self.width) * root.born;
         // Collapse as a shrinking island, not a fading ghost.
-        opacity: min(1, self.width / 28px);
+        opacity: min(1, self.width / 28px) * min(1, root.born * 2);
         clip: true;
         animate width { duration: 340ms; easing: spring(0.3); }
         animate height { duration: 360ms; easing: spring(0.28); }
@@ -1146,8 +1159,8 @@ export component BarWindow inherits Window {
         y: root.top;
         height: root.ih;
         width: root.wp-shown ? root.wp-w : 0px;
-        x: apps.x + apps.width + root.gap;
-        opacity: min(1, self.width / 28px);
+        x: apps.x + apps.width - (apps.width + self.width) * (1 - root.born2) + root.gap * root.born2;
+        opacity: min(1, self.width / 28px) * min(1, root.born2 * 2);
         clip: true;
         animate width { duration: 340ms; easing: spring(0.3); }
         Rectangle {
@@ -1274,7 +1287,8 @@ export component BarWindow inherits Window {
         y: root.top;
         height: root.ih + root.bulge;
         width: root.apps-w-t;
-        x: pill.x + pill.width + root.gap;
+        x: pill.x + pill.width + root.gap * root.born - min(self.width, pill.width) * (1 - root.born);
+        opacity: min(1, root.born * 2);
         animate width { duration: 340ms; easing: spring(0.3); }
         property <float> bump-c: (root.apps-pad + max(0, root.bulge-i) * root.cell + root.cell / 2) / 1px;
         property <float> bump-b: root.bulge-i >= 0 ? root.bulge / 1px : 0;
@@ -1295,6 +1309,7 @@ export component BarWindow inherits Window {
     start-cell := Rectangle {
         property <length> s: root.bulge-i == 0 || root.start-open ? 21px : root.bulge-i == 1 ? 18px : 16px;
         x: apps.x + root.apps-pad;
+        opacity: apps.opacity;
         y: root.top;
         width: root.cell;
         height: root.ih;
@@ -1332,6 +1347,7 @@ export component BarWindow inherits Window {
         property <int> d: root.bulge-i < 0 ? 99 : abs(root.bulge-i - (i + 1));
         property <length> s: self.d == 0 ? 27px : self.d == 1 ? 22px : 20px;
         x: apps.x + root.apps-pad + (i + 1) * root.cell;
+        opacity: apps.opacity;
         y: root.top;
         width: root.cell;
         height: root.ih;

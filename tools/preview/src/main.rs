@@ -185,6 +185,13 @@ fn main() {
     };
     let leave = || ui.window().dispatch_event(WindowEvent::PointerExited);
 
+    // start-up: the islands bubble out of the pill
+    snap("boot-0");
+    for ms in [380, 120, 120, 150, 250] {
+        advance(ms);
+        let n = format!("boot-{}", t.get().as_millis());
+        snap(&n);
+    }
     advance(1000);
     snap("idle");
     let hits = ui.get_hit_rects();
