@@ -265,7 +265,7 @@ export component BarWindow inherits Window {
     property <length> wins-h-t: root.wins-pad * 2 + root.wins-rows * (root.card-title + root.thumb-h) + (root.wins-rows - 1) * root.card-gap;
     property <length> wins-cx-t: root.apps-x-t + root.apps-pad + (root.peek-app + 1) * root.cell + root.cell / 2;
     out property <length> wins-x-t: clamp(root.wins-cx-t - root.wins-w-t / 2, 8px, root.width - root.wins-w-t - 8px);
-    out property <length> wins-y-t: root.top + root.ih + root.bulge + 3px;
+    out property <length> wins-y-t: root.top + root.ih + 10px;
     property <length> menu-h: menu-col.preferred-height;
 
     out property <[HitRect]> hit-rects: [
@@ -275,8 +275,49 @@ export component BarWindow inherits Window {
         { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih + (root.bulge-i >= 0 ? root.bulge + 2px : 0px), r: root.ih / 2 },
         { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.tip-shown ? root.tip-w : 0px, h: 24px, r: 12px },
         { x: root.menu-x, y: root.menu-y, w: root.menu-open ? root.menu-w : 0px, h: root.menu-h, r: 14px },
-        { x: root.wins-x-t, y: root.wins-y-t - 8px, w: root.wins-open && root.wins-n > 0 ? root.wins-w-t : 0px, h: root.wins-h-t + 8px, r: 20px },
+        { x: root.wins-x-t, y: root.wins-y-t - 12px, w: root.wins-open && root.wins-n > 0 ? root.wins-w-t : 0px, h: root.wins-h-t + 12px, r: 20px },
     ];
+
+    // Outline of the bridge between an island (x ax, width aw, top it, height 30)
+    // and a panel below it (x px, top py, width pw, corner 20). Absolute px.
+    pure function join-path(ax: float, aw: float, it: float, px: float, py: float, pw: float, ph: float) -> string {
+        let r = 15;
+        let pr = min(20, ph);
+        let fx = 18;
+        let ib = it + 30;
+        let l = max(ax, px);
+        let rr = min(ax + aw, px + pw);
+        if (rr - l < 8 || py <= ib || ph < 2) {
+            return "M 0 0 Z";
+        }
+        let gap = py - ib;
+        let lt = l > ax + r;       // left side starts inside the island's bottom edge
+        let lb = l > px + 20;      // left side ends inside the panel's top edge
+        let rt = rr < ax + aw - r;
+        let rb = rr < px + pw - 20;
+        // vertical reach of each curve: share the gap when both ends curve
+        let lty = lb ? gap / 2 : min(16, gap);
+        let lby = lt ? gap / 2 : min(16, py - it - r);
+        let rty = rb ? gap / 2 : min(16, gap);
+        let rby = rt ? gap / 2 : min(16, py - it - r);
+        let lx = l - min(fx, l - ax - r);
+        let rx = rr + min(fx, ax + aw - r - rr);
+        // start and end on the island's middle line, inside the island, so the
+        // closing edge stays hidden under it
+        let s1 = lt
+            ? "M " + lx + " " + (it + r) + " L " + lx + " " + ib + " Q " + l + " " + ib + " " + l + " " + (ib + lty)
+            : "M " + l + " " + (it + r);
+        let s2 = lb
+            ? " L " + l + " " + (py - lby) + " Q " + l + " " + py + " " + (l - fx) + " " + py + " L " + (l - fx) + " " + (py + pr)
+            : " L " + l + " " + (py + pr);
+        let s3 = rb
+            ? " L " + (rr + fx) + " " + (py + pr) + " L " + (rr + fx) + " " + py + " Q " + rr + " " + py + " " + rr + " " + (py - rby)
+            : " L " + rr + " " + (py + pr);
+        let s4 = rt
+            ? " L " + rr + " " + (ib + rty) + " Q " + rr + " " + ib + " " + rx + " " + ib + " L " + rx + " " + (it + r)
+            : " L " + rr + " " + (it + r);
+        return s1 + s2 + s3 + s4 + " Z";
+    }
 
     // The apps island outline: a rounded bar whose bottom edge bulges under
     // the hovered icon. At the two ends the bulge takes over the outer corner
@@ -709,6 +750,22 @@ export component BarWindow inherits Window {
         }
     }
 
+    // The join: the apps island and the window peek are one piece. Across the
+    // stretch where they overlap, the island's sides run straight down into the
+    // panel; where a side ends inside the other shape it curves out into it.
+    Path {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: root.join-path(apps.x / 1px, apps.width / 1px, root.top / 1px, wins-panel.x / 1px, wins-panel.y / 1px, wins-panel.width / 1px, wins-panel.height / 1px);
+        fill: root.island-bottom;
+        opacity: wins-panel.opacity;
+        visible: wins-panel.shown;
+    }
+
     // ================= apps island =================
     apps := Rectangle {
         y: root.top;
@@ -853,27 +910,6 @@ export component BarWindow inherits Window {
     }
 
     // ================= window peek: the windows of the app under the pointer =================
-    // The neck: the bulge under the icon flows down into the panel.
-    Path {
-        property <length> n: 30px;
-        property <length> fl: 12px;
-        property <float> hh: max(4, (wins-panel.y - root.top - root.ih + 3px) / 1px);
-        property <float> fr: min(self.fl / 1px, self.hh - 2);
-        x: apps.x + apps.bump-c * 1px - self.width / 2;
-        y: root.top + root.ih - 2px;
-        width: self.n + 2 * self.fl;
-        height: self.hh * 1px;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.hh;
-        property <float> a: self.fl / 1px;
-        property <float> b: (self.fl + self.n) / 1px;
-        property <float> c: (2 * self.fl + self.n) / 1px;
-        commands: "M 0 " + self.hh + " Q " + self.a + " " + self.hh + " " + self.a + " " + (self.hh - self.fr)
-            + " L " + self.a + " 0 L " + self.b + " 0 L " + self.b + " " + (self.hh - self.fr)
-            + " Q " + self.b + " " + self.hh + " " + self.c + " " + self.hh + " Z";
-        fill: root.island-bottom;
-        opacity: wins-panel.opacity;
-    }
     wins-panel := Rectangle {
         property <bool> shown: root.wins-open && root.wins-n > 0;
         x: root.wins-x-t;
@@ -1015,12 +1051,14 @@ export component BarWindow inherits Window {
             opacity: root.pill-open || root.start-open ? 1 : 0;
             animate opacity { duration: 180ms; }
             background: root.panel-bg;
+            // a square larger than the panel, so the glow fades out before any
+            // edge (a smaller box left a hard dark band down the left side)
             Rectangle {
-                x: parent.width * 0.3;
-                y: parent.height * 0.3;
-                width: parent.width * 0.95;
-                height: parent.height * 1.0;
-                background: @radial-gradient(circle, root.glow 0%, transparent 70%);
+                width: max(parent.width, parent.height) * 1.4;
+                height: self.width;
+                x: parent.width * 0.5 - self.width / 2;
+                y: parent.height * 0.55 - self.height / 2;
+                background: @radial-gradient(circle, root.glow 0%, transparent 60%);
                 opacity: root.has-media && root.pill-open ? 0.85 : 0;
             }
         }
