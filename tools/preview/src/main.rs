@@ -47,10 +47,6 @@ fn main() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let t = Rc::new(Cell::new(Duration::ZERO));
     slint::platform::set_platform(Box::new(P { window: window.clone(), t: t.clone() })).unwrap();
-    if only.as_deref() == Some("settings") {
-        render_settings(&window, &t, &out);
-        return;
-    }
     window.set_size(slint::PhysicalSize::new(w, h));
 
     let ui = BarWindow::new().unwrap();
@@ -565,12 +561,67 @@ fn main() {
     ui.set_timer_active(false);
     advance(600);
     snap("idle-nomedia");
+
+    // settings hanging from the pill
+    if only.as_deref().map_or(true, |o| o.starts_with("settings")) {
+        ui.set_pill_open(false);
+        ui.set_menu_open(false);
+        ui.set_mem_card(0);
+        ui.set_wp_card(0);
+        leave();
+        ui.set_settings_open(true);
+        advance(1500);
+        snap("warm-settings");
+        advance(800);
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        let mut b = buf.borrow_mut();
+        window.draw_if_needed(|r| {
+            r.render(&mut b, w as usize);
+        });
+        let bar_px = b.clone();
+        drop(b);
+        let theme = [ui.get_island_top(), ui.get_island_bottom(), ui.get_panel_mid(), ui.get_panel_bottom(), ui.get_card_c(), ui.get_accent(), ui.get_text_c(), ui.get_muted_c()];
+        let pill = (ui.get_pill_left(), ui.get_pill_width(), ui.get_pill_bottom());
+        ui.hide().unwrap();
+        render_settings(&window, &t, &out, &bg, &bar_px, w, h, pill, theme);
+    }
 }
 
-fn render_settings(window: &Rc<MinimalSoftwareWindow>, t: &Rc<Cell<Duration>>, out: &std::path::Path) {
-    let (w, h) = (820u32, 580u32);
+#[allow(clippy::too_many_arguments)]
+fn render_settings(
+    window: &Rc<MinimalSoftwareWindow>,
+    t: &Rc<Cell<Duration>>,
+    out: &std::path::Path,
+    bg: &image::RgbaImage,
+    bar_px: &[PremultipliedRgbaColor],
+    bw: u32,
+    bh: u32,
+    pill: (f32, f32, f32),
+    theme: [slint::Color; 8],
+) {
+    let (w, h) = (900u32, 664u32);
     window.set_size(slint::PhysicalSize::new(w, h));
     let ui = SettingsWindow::new().unwrap();
+    let g = ui.global::<SetTheme>();
+    g.set_top(theme[0]);
+    g.set_bottom(theme[1]);
+    g.set_mid(theme[2]);
+    g.set_panel(theme[3]);
+    g.set_card(theme[4]);
+    g.set_accent(theme[5]);
+    g.set_text(theme[6]);
+    g.set_muted(theme[7]);
+    let (pl, pw, pb) = pill;
+    let sx = (pl + pw / 2.0 - w as f32 / 2.0).clamp(8.0, bw as f32 - w as f32 - 8.0) as i64;
+    let sy = (pb - 1.0) as i64;
+    ui.set_neck_x(pl - sx as f32);
+    ui.set_neck_w(pw);
+    ui.set_name("Chamy".into());
+    ui.set_greeting("Good afternoon".into());
+    ui.set_tray_icons(true);
+    ui.set_show_wallpaper(true);
+    ui.set_apps_max(2);
     ui.set_version("0.6.0".into());
     ui.set_start_with_windows(true);
     ui.set_hide_taskbar(true);
@@ -601,7 +652,7 @@ fn render_settings(window: &Rc<MinimalSoftwareWindow>, t: &Rc<Cell<Duration>>, o
     let buf = RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]);
     for page in 0..7 {
         ui.set_page(page);
-        for _ in 0..3 {
+        for _ in 0..4 {
             t.set(t.get() + Duration::from_millis(300));
             slint::platform::update_timers_and_animations();
             window.request_redraw();
@@ -611,10 +662,28 @@ fn render_settings(window: &Rc<MinimalSoftwareWindow>, t: &Rc<Cell<Duration>>, o
             });
         }
         let b = buf.borrow();
-        let mut img = image::RgbaImage::new(w, h);
-        for (i, px) in b.iter().enumerate() {
-            img.put_pixel(i as u32 % w, i as u32 / w, image::Rgba([px.red, px.green, px.blue, 255]));
+        let ch = (sy as u32 + h + 12).max(bh);
+        let mut img = image::imageops::resize(bg, bw, ch, image::imageops::FilterType::Triangle);
+        let over = |img: &mut image::RgbaImage, x: u32, y: u32, s: PremultipliedRgbaColor| {
+            let p = *img.get_pixel(x, y);
+            let a = s.alpha as u32;
+            let mix = |src: u8, dst: u8| (src as u32 + dst as u32 * (255 - a) / 255).min(255) as u8;
+            img.put_pixel(x, y, image::Rgba([mix(s.red, p[0]), mix(s.green, p[1]), mix(s.blue, p[2]), 255]));
+        };
+        for y in 0..bh {
+            for x in 0..bw {
+                over(&mut img, x, y, bar_px[(y * bw + x) as usize]);
+            }
         }
+        for y in 0..h {
+            for x in 0..w {
+                let (xx, yy) = (sx + x as i64, sy + y as i64);
+                if xx >= 0 && (xx as u32) < bw && (yy as u32) < ch {
+                    over(&mut img, xx as u32, yy as u32, b[(y * w + x) as usize]);
+                }
+            }
+        }
+        let img = image::imageops::crop_imm(&img, 0, 0, bw, (sy as u32 + h + 12).min(ch)).to_image();
         img.save(out.join(format!("settings-{page}.png"))).unwrap();
     }
 }

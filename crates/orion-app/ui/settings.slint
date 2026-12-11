@@ -1,8 +1,9 @@
-// Orion settings: a normal window with a sidebar of pages. Every control
+// Orion settings: a card that hangs from the pill (its own window, so it can
+// take the keyboard), with a sidebar of pages. Every control
 // writes its property and calls `changed()`; Rust reads them all back,
 // saves the config and applies it at once (no Save button).
 
-import { Icon } from "parts.slint";
+import { Icon, Avatar } from "parts.slint";
 
 export struct QuickLinkItem {
     key: string,
@@ -10,14 +11,17 @@ export struct QuickLinkItem {
     url: string,
 }
 
-global S {
-    out property <color> bg: #141418;
-    out property <color> side: #1b1b21;
-    out property <color> card: #ffffff0a;
-    out property <color> line: #ffffff12;
-    out property <color> text: #f2f2f5;
-    out property <color> muted: #9a9aa6;
-    out property <color> accent: #8ab4ff;
+// The bar's own colours (from the wallpaper), set from Rust.
+export global SetTheme {
+    in-out property <color> top: #34172f;
+    in-out property <color> bottom: #2b1426;
+    in-out property <color> mid: #120c11;
+    in-out property <color> panel: #070507;
+    in-out property <color> card: #ffffff0a;
+    in-out property <color> line: #ffffff12;
+    in-out property <color> text: #f2f2f5;
+    in-out property <color> muted: #9a9aa6;
+    in-out property <color> accent: #e59bd8;
 }
 
 component Toggle inherits Rectangle {
@@ -26,7 +30,7 @@ component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: 11px;
-    background: root.on ? S.accent : #ffffff24;
+    background: root.on ? SetTheme.accent : #ffffff24;
     animate background { duration: 140ms; }
     Rectangle {
         width: 16px;
@@ -57,7 +61,7 @@ component Row inherits Rectangle {
         y: root.help == "" ? (parent.height - self.height) / 2 : 11px;
         width: parent.width - root.control-w - 48px;
         text: root.title;
-        color: S.text;
+        color: SetTheme.text;
         font-size: 13px;
         font-weight: 600;
     }
@@ -67,7 +71,7 @@ component Row inherits Rectangle {
         y: 31px;
         width: parent.width - root.control-w - 48px;
         text: root.help;
-        color: S.muted;
+        color: SetTheme.muted;
         font-size: 11.5px;
         wrap: word-wrap;
     }
@@ -84,13 +88,13 @@ component Group inherits Rectangle {
         spacing: 8px;
         if root.title != "": Text {
             text: root.title;
-            color: S.muted;
+            color: SetTheme.muted;
             font-size: 11.5px;
             font-weight: 700;
         }
         Rectangle {
             border-radius: 12px;
-            background: S.card;
+            background: SetTheme.card;
             VerticalLayout {
                 @children
             }
@@ -104,7 +108,7 @@ component Line inherits Rectangle {
         x: 16px;
         width: parent.width - 32px;
         height: 1px;
-        background: S.line;
+        background: SetTheme.line;
     }
 }
 
@@ -117,13 +121,13 @@ component Field inherits Rectangle {
     border-radius: 8px;
     background: #00000040;
     border-width: 1px;
-    border-color: input.has-focus ? S.accent : S.line;
+    border-color: input.has-focus ? SetTheme.accent : SetTheme.line;
     if root.text == "" && !input.has-focus: Text {
         x: 10px;
         height: parent.height;
         vertical-alignment: center;
         text: root.placeholder;
-        color: S.muted.transparentize(0.3);
+        color: SetTheme.muted.transparentize(0.3);
         font-size: 12.5px;
     }
     input := TextInput {
@@ -133,7 +137,7 @@ component Field inherits Rectangle {
         vertical-alignment: center;
         single-line: true;
         text <=> root.text;
-        color: S.text;
+        color: SetTheme.text;
         font-size: 12.5px;
         accepted => { root.committed(self.text); }
         changed has-focus => {
@@ -166,7 +170,7 @@ component Seg inherits Rectangle {
         width: root.cell;
         Text {
             text: o;
-            color: i == root.selected ? S.text : S.muted;
+            color: i == root.selected ? SetTheme.text : SetTheme.muted;
             font-size: 12px;
             font-weight: 600;
         }
@@ -186,10 +190,10 @@ component Button inherits Rectangle {
     callback clicked();
     height: 30px;
     border-radius: 8px;
-    background: root.primary ? (ta.has-hover ? S.accent.brighter(0.1) : S.accent) : (ta.has-hover ? #ffffff22 : #ffffff14);
+    background: root.primary ? (ta.has-hover ? SetTheme.accent.brighter(0.1) : SetTheme.accent) : (ta.has-hover ? #ffffff22 : #ffffff14);
     Text {
         text: root.text;
-        color: root.primary ? #101014 : S.text;
+        color: root.primary ? #101014 : SetTheme.text;
         font-size: 12px;
         font-weight: 700;
     }
@@ -207,12 +211,12 @@ component NavItem inherits Rectangle {
     Icon {
         x: 12px;
         name: root.icon;
-        tint: root.active ? S.accent : S.muted;
+        tint: root.active ? SetTheme.accent : SetTheme.muted;
     }
     Text {
         x: 38px;
         text: root.label;
-        color: root.active ? S.text : S.muted;
+        color: root.active ? SetTheme.text : SetTheme.muted;
         font-size: 13px;
         font-weight: 600;
     }
@@ -222,11 +226,25 @@ component NavItem inherits Rectangle {
 export component SettingsWindow inherits Window {
     title: "Orion settings";
     default-font-family: "Segoe UI Variable Text";
-    preferred-width: 820px;
-    preferred-height: 580px;
-    min-width: 680px;
-    min-height: 460px;
-    background: S.bg;
+    no-frame: true;
+    background: transparent;
+    width: 900px;
+    height: 664px;
+    forward-focus: fs;
+
+    // where the pill is, across this window's top edge
+    in property <length> neck-x: 380px;
+    in property <length> neck-w: 140px;
+    in-out property <bool> shown;
+    in property <image> user-picture;
+    in property <bool> has-user-picture;
+    in property <string> user-initial: "C";
+    in property <string> greeting: "Good evening";
+    // for "Find a setting": which pages match, in page order
+    in property <[bool]> page-match: [true, true, true, true, true, true, true];
+    property <bool> finding: find-input.text != "";
+    callback find(string);
+    callback closed();
 
     in property <string> version;
     in-out property <int> page;
@@ -242,6 +260,9 @@ export component SettingsWindow inherits Window {
     in-out property <bool> tray-icons;
     in-out property <bool> show-memory;
     in-out property <bool> dnd;
+    // index into ["6", "8", "10", "14", "All"]
+    in-out property <int> apps-max;
+    in-out property <bool> show-wallpaper;
     // Appearance
     in-out property <bool> wallpaper-colors;
     // index into `accents`; -1: a colour set by hand in the file
@@ -276,67 +297,232 @@ export component SettingsWindow inherits Window {
 
     // keep in step with ACCENTS in settings.rs
     property <[color]> accents: [#8ab4ff, #c4a1ff, #ff9ec7, #ff9f6e, #f5d76e, #7ee0a1, #6fd6e8];
-    property <[{icon: string, label: string}]> pages: [
-        { icon: "settings", label: "General" },
-        { icon: "grid", label: "Islands" },
-        { icon: "image", label: "Appearance" },
-        { icon: "calendar", label: "Home panel" },
-        { icon: "search", label: "Search" },
-        { icon: "run", label: "Games" },
-        { icon: "chip", label: "About" },
+    property <[{icon: string, label: string, sub: string}]> pages: [
+        { icon: "settings", label: "General", sub: "Starting up, your name, and the Windows taskbar." },
+        { icon: "grid", label: "Islands", sub: "What sits either side of the pill, and how it opens." },
+        { icon: "image", label: "Appearance", sub: "Colours, taken from your wallpaper or picked by hand." },
+        { icon: "calendar", label: "Home panel", sub: "What the pill shows when it opens." },
+        { icon: "search", label: "Search", sub: "Web search and quick links in Start." },
+        { icon: "run", label: "Games", sub: "Staying out of the way while you play." },
+        { icon: "chip", label: "About", sub: "Version, settings file and logs." },
     ];
+    // sidebar order, with a gap before each new group
+    property <[{i: int, gap: bool}]> order: [
+        { i: 0, gap: false }, { i: 2, gap: false }, { i: 1, gap: false }, { i: 3, gap: false },
+        { i: 4, gap: true }, { i: 5, gap: false },
+        { i: 6, gap: true },
+    ];
+    property <length> card-y: 14px;
+
+    init => { root.shown = true; }
+
+    // Close: the card folds back up into the pill, then the window goes.
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.shown = false;
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "f" || e.text == "F")) {
+                find-input.focus();
+                return accept;
+            }
+            reject
+        }
+    }
+    Timer {
+        interval: 280ms;
+        running: !root.shown;
+        triggered => { root.closed(); }
+    }
+
+    // the neck: the pill runs down into the card, with a curve at each end
+    Path {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.card-y + 24px;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        property <float> l0: max(root.neck-x / 1px + 15, 24);
+        property <float> r0: min((root.neck-x + root.neck-w) / 1px - 15, root.width / 1px - 24);
+        property <float> fx: min(14, (self.r0 - self.l0) / 4);
+        property <float> py: root.card-y / 1px;
+        property <float> mid: self.py / 2;
+        commands: self.r0 - self.l0 < 10 ? "M 0 0 Z" :
+            "M " + (self.l0 - self.fx) + " 0 Q " + self.l0 + " 0 " + self.l0 + " " + self.mid
+            + " Q " + self.l0 + " " + self.py + " " + (self.l0 - self.fx) + " " + self.py
+            + " L " + (self.l0 - self.fx) + " " + (self.py + 22) + " L " + (self.r0 + self.fx) + " " + (self.py + 22)
+            + " L " + (self.r0 + self.fx) + " " + self.py
+            + " Q " + self.r0 + " " + self.py + " " + self.r0 + " " + self.mid
+            + " Q " + self.r0 + " 0 " + (self.r0 + self.fx) + " 0 Z";
+        fill: SetTheme.bottom;
+        opacity: card.height > 30px ? 1 : 0;
+    }
+
+    card := Rectangle {
+        x: 0;
+        y: root.card-y;
+        width: root.width;
+        height: root.shown ? root.height - root.card-y : 0px;
+        border-radius: 24px;
+        clip: true;
+        background: @linear-gradient(180deg, SetTheme.bottom 0%, SetTheme.mid 22%, SetTheme.panel 100%);
+        animate height { duration: 300ms; easing: root.shown ? ease-out-back : ease-in-quart; }
 
     // sidebar
     Rectangle {
         x: 0;
-        width: 200px;
-        background: S.side;
+        width: 232px;
         VerticalLayout {
-            padding: 14px;
-            padding-top: 18px;
+            padding: 16px;
+            padding-top: 20px;
             spacing: 2px;
             alignment: start;
-            Text {
-                text: "Orion";
-                color: S.text;
-                font-size: 18px;
-                font-weight: 800;
-            }
-            Text {
-                text: "Settings";
-                color: S.muted;
-                font-size: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                padding-left: 6px;
+                height: 44px;
+                Avatar {
+                    width: 40px;
+                    height: 40px;
+                    picture: root.user-picture;
+                    has-picture: root.has-user-picture;
+                    initial: root.user-initial;
+                    fill: SetTheme.accent;
+                    fg: #101014;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.name != "" ? root.name : "You";
+                        color: SetTheme.text;
+                        font-size: 14px;
+                        font-weight: 750;
+                    }
+                    Text {
+                        text: root.greeting;
+                        color: SetTheme.muted;
+                        font-size: 12px;
+                    }
+                }
             }
             Rectangle { height: 14px; }
-            for p[i] in root.pages: NavItem {
-                icon: p.icon;
-                label: p.label;
-                active: root.page == i;
-                clicked => {
-                    root.page = i;
-                    flick.content-y = 0;
+            // Find a setting
+            Rectangle {
+                height: 36px;
+                border-radius: 10px;
+                background: #00000038;
+                border-width: 1px;
+                border-color: find-input.has-focus ? SetTheme.accent.with-alpha(0.6) : #ffffff10;
+                Icon {
+                    x: 11px;
+                    name: "search";
+                    tint: SetTheme.muted;
+                    width: 14px;
+                    height: 14px;
+                }
+                if find-input.text == "": Text {
+                    x: 34px;
+                    text: "Find a setting";
+                    color: SetTheme.muted;
+                    font-size: 12.5px;
+                }
+                if find-input.text == "": Rectangle {
+                    x: parent.width - self.width - 8px;
+                    width: 40px;
+                    height: 20px;
+                    border-radius: 5px;
+                    background: #ffffff12;
+                    Text {
+                        text: "Ctrl F";
+                        color: SetTheme.muted;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                    }
+                }
+                find-input := TextInput {
+                    x: 34px;
+                    width: parent.width - 44px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    single-line: true;
+                    color: SetTheme.text;
+                    font-size: 12.5px;
+                    edited => { root.find(self.text); }
+                }
+            }
+            Rectangle { height: 12px; }
+            for o in root.order: VerticalLayout {
+                if o.gap: Rectangle {
+                    height: 17px;
+                    Rectangle {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: 1px;
+                        background: #ffffff10;
+                    }
+                }
+                NavItem {
+                    icon: root.pages[o.i].icon;
+                    label: root.pages[o.i].label;
+                    active: root.page == o.i;
+                    opacity: !root.finding || root.page-match[o.i] ? 1 : 0.3;
+                    clicked => {
+                        root.page = o.i;
+                        flick.content-y = 0;
+                    }
                 }
             }
         }
+        Text {
+            x: 22px;
+            y: parent.height - 30px;
+            text: "Orion " + root.version;
+            color: SetTheme.muted.with-alpha(0.6);
+            font-size: 11px;
+        }
+    }
+
+    // close
+    Rectangle {
+        x: parent.width - 48px;
+        y: 16px;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        background: closeta.has-hover ? #ffffff24 : #ffffff12;
+        z: 2;
+        Icon { name: "close"; tint: SetTheme.text; width: 12px; height: 12px; }
+        closeta := TouchArea { clicked => { root.shown = false; } }
     }
 
     flick := Flickable {
-        x: 200px;
-        width: root.width - 200px;
-        height: root.height;
+        x: 232px;
+        width: parent.width - 232px;
+        height: parent.height;
         content-height: body.preferred-height;
         body := VerticalLayout {
             width: parent.width;
             padding: 28px;
-            padding-top: 22px;
+            padding-top: 26px;
+            padding-right: 40px;
             spacing: 18px;
             alignment: start;
 
-            Text {
-                text: root.pages[root.page].label;
-                color: S.text;
-                font-size: 22px;
-                font-weight: 800;
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: root.pages[root.page].label;
+                    color: SetTheme.text;
+                    font-size: 24px;
+                    font-weight: 800;
+                }
+                Text {
+                    text: root.pages[root.page].sub;
+                    color: SetTheme.muted;
+                    font-size: 12.5px;
+                }
             }
 
             // ---------------- General ----------------
@@ -365,7 +551,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "TASKBAR";
+                    title: "Taskbar";
                     Row {
                         title: "Replace the Windows taskbar";
                         help: "Hide it while Orion runs. It comes back whenever Orion closes.";
@@ -423,6 +609,27 @@ export component SettingsWindow inherits Window {
                         Toggle {
                             on <=> root.show-memory;
                             toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Wallpaper pill";
+                        help: "Right of the apps. Rest on it to see your wallpaper, click to change it.";
+                        Toggle {
+                            on <=> root.show-wallpaper;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Apps shown";
+                        help: "The most recently used apps stay; the rest are in Start.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["6", "8", "10", "14", "All"];
+                            selected <=> root.apps-max;
+                            picked => { root.changed(); }
                         }
                     }
                     Line { }
@@ -498,7 +705,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "SECTIONS";
+                    title: "Sections";
                     Row {
                         title: "Now playing";
                         Toggle { on <=> root.show-media; toggled => { root.changed(); } }
@@ -525,7 +732,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "WEATHER";
+                    title: "Weather";
                     Row {
                         title: "Town";
                         help: "Empty: no weather.";
@@ -553,14 +760,14 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "CALENDARS";
+                    title: "Calendars";
                     Rectangle {
                       height: ch.preferred-height + 20px;
                       ch := Text {
                         x: 16px;
                         width: parent.width - 32px;
                         text: "Paste a calendar's secret iCal address (Google: Settings → your calendar → Secret address in iCal format; Outlook: Shared calendars → Publish → ICS). Events show in the calendar and in Up next. Refreshed every 15 minutes.";
-                        color: S.muted;
+                        color: SetTheme.muted;
                         font-size: 11.5px;
                         wrap: word-wrap;
                       }
@@ -568,12 +775,12 @@ export component SettingsWindow inherits Window {
                     for c[i] in root.calendars: Rectangle {
                         height: 40px;
                         Line { y: 0; }
-                        Icon { x: 16px; name: "calendar"; tint: S.accent; }
+                        Icon { x: 16px; name: "calendar"; tint: SetTheme.accent; }
                         Text {
                             x: 42px;
                             width: parent.width - 100px;
                             text: c;
-                            color: S.text;
+                            color: SetTheme.text;
                             font-size: 12.5px;
                             overflow: elide;
                         }
@@ -584,7 +791,7 @@ export component SettingsWindow inherits Window {
                             height: 26px;
                             border-radius: 6px;
                             background: cx.has-hover ? #ff6b6b30 : transparent;
-                            Icon { name: "close"; tint: cx.has-hover ? #ff8a8a : S.muted; width: 12px; height: 12px; }
+                            Icon { name: "close"; tint: cx.has-hover ? #ff8a8a : SetTheme.muted; width: 12px; height: 12px; }
                             cx := TouchArea { clicked => { root.cal-remove(i); } }
                         }
                     }
@@ -608,7 +815,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "PRESETS (MINUTES)";
+                    title: "Presets, in minutes";
                     Row {
                         title: "Timer";
                         control-w: 200px;
@@ -650,14 +857,14 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "QUICK LINKS";
+                    title: "Quick links";
                     Rectangle {
                       height: qh.preferred-height + 20px;
                       qh := Text {
                         x: 16px;
                         width: parent.width - 32px;
                         text: "In Start, type a key, a space and your words to search that site. Example: yt lofi. {q} in the address is replaced by your words.";
-                        color: S.muted;
+                        color: SetTheme.muted;
                         font-size: 11.5px;
                         wrap: word-wrap;
                       }
@@ -672,13 +879,13 @@ export component SettingsWindow inherits Window {
                             height: 22px;
                             border-radius: 6px;
                             background: #ffffff14;
-                            Text { text: l.key; color: S.text; font-size: 12px; font-weight: 700; }
+                            Text { text: l.key; color: SetTheme.text; font-size: 12px; font-weight: 700; }
                         }
                         Text {
                             x: 76px;
                             width: 120px;
                             text: l.name;
-                            color: S.text;
+                            color: SetTheme.text;
                             font-size: 12.5px;
                             font-weight: 600;
                             overflow: elide;
@@ -687,7 +894,7 @@ export component SettingsWindow inherits Window {
                             x: 200px;
                             width: parent.width - 250px;
                             text: l.url;
-                            color: S.muted;
+                            color: SetTheme.muted;
                             font-size: 11.5px;
                             overflow: elide;
                         }
@@ -698,7 +905,7 @@ export component SettingsWindow inherits Window {
                             height: 26px;
                             border-radius: 6px;
                             background: xta.has-hover ? #ff6b6b30 : transparent;
-                            Icon { name: "close"; tint: xta.has-hover ? #ff8a8a : S.muted; width: 12px; height: 12px; }
+                            Icon { name: "close"; tint: xta.has-hover ? #ff8a8a : SetTheme.muted; width: 12px; height: 12px; }
                             xta := TouchArea { clicked => { root.link-remove(i); } }
                         }
                     }
@@ -787,5 +994,6 @@ export component SettingsWindow inherits Window {
                 }
             }
         }
+    }
     }
 }

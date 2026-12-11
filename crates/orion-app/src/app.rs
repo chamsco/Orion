@@ -1614,6 +1614,14 @@ fn tick_texts(shared: &Shared) {
     tick_memory_card(app);
     tick_tray(app);
     tick_wallpaper_pill(app);
+    if settings::is_open(app) {
+        // opening the pill or a game coming up folds the settings away
+        if app.game || app.bars.iter().any(|b| b.ui.get_pill_open() || b.ui.get_start_open()) {
+            settings::close(app);
+        } else {
+            settings::place(app);
+        }
+    }
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -2691,6 +2699,9 @@ fn update_wallpaper(app: &mut App) {
             tracing::info!("theme from wallpaper colour ({r}, {g}, {b})");
             for bar in &app.bars {
                 apply_theme(&bar.ui, &app.theme);
+            }
+            if let Some(ui) = app.settings.as_ref() {
+                settings::theme(ui, app);
             }
         }
     }

@@ -5,6 +5,18 @@ use super::*;
 
 /// Keep in step with `accents` in settings.slint.
 const ACCENTS: [&str; 7] = ["#8ab4ff", "#c4a1ff", "#ff9ec7", "#ff9f6e", "#f5d76e", "#7ee0a1", "#6fd6e8"];
+const APPS_MAX: [u32; 5] = [6, 8, 10, 14, 0];
+/// Words that find each page, in page order (General, Islands, Appearance,
+/// Home panel, Search, Games, About).
+const PAGE_WORDS: [&str; 7] = [
+    "general start windows sign in name greeting taskbar hide replace reserve maximised orion start key",
+    "islands peek hover background tray icons memory ram wallpaper pill apps shown recent do not disturb dnd",
+    "appearance colours colors wallpaper accent theme tint",
+    "home panel layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
+    "search web google duckduckgo bing brave quick links",
+    "games game mode anti-cheat vanguard valorant full-screen",
+    "about version settings file config logs",
+];
 const ENGINES: [&str; 4] = ["google", "duckduckgo", "bing", "brave"];
 
 thread_local! {
@@ -70,6 +82,9 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_tray_icons(cfg.shell.tray_icons);
     ui.set_show_memory(cfg.appearance.show_memory);
     ui.set_dnd(cfg.panel.do_not_disturb);
+    ui.set_show_wallpaper(cfg.appearance.show_wallpaper);
+    let m = cfg.apps.max_shown;
+    ui.set_apps_max(APPS_MAX.iter().position(|&x| x == m).unwrap_or(if m == 0 { 4 } else { 2 }) as i32);
     ui.set_wallpaper_colors(cfg.appearance.wallpaper_colors);
     let accent = cfg.appearance.accent.to_lowercase();
     ui.set_accent(ACCENTS.iter().position(|a| *a == accent).map(|i| i as i32).unwrap_or(-1));
@@ -99,6 +114,8 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.tray_icons = ui.get_tray_icons();
     c.appearance.show_memory = ui.get_show_memory();
     c.panel.do_not_disturb = ui.get_dnd();
+    c.appearance.show_wallpaper = ui.get_show_wallpaper();
+    c.apps.max_shown = APPS_MAX.get(ui.get_apps_max().max(0) as usize).copied().unwrap_or(10);
     c.appearance.wallpaper_colors = ui.get_wallpaper_colors();
     if let Some(a) = usize::try_from(ui.get_accent()).ok().and_then(|i| ACCENTS.get(i)) {
         c.appearance.accent = a.to_string();
@@ -223,16 +240,107 @@ pub(super) fn open(app: &mut App, page: i32) {
         ui.on_open_logs(|| {
             user::open(&orion_platform::state::log_dir().display().to_string(), None);
         });
+        ui.on_find(|q| {
+            let q = q.trim().to_lowercase();
+            ME.with(|m| {
+                let w = m.borrow().clone();
+                with_app(&w, |app| {
+                    let Some(s) = app.settings.as_ref() else { return };
+                    let hits: Vec<bool> = PAGE_WORDS.iter().zip(["general", "islands", "appearance", "home panel", "search", "games", "about"]).map(|(w, n)| q.is_empty() || w.contains(&q) || n.contains(&q)).collect();
+                    if !q.is_empty() {
+                        if let Some(i) = hits.iter().position(|&h| h) {
+                            s.set_page(i as i32);
+                        }
+                    }
+                    s.set_page_match(slint::ModelRc::new(slint::VecModel::from(hits)));
+                });
+            });
+        });
+        let w = me.clone();
+        ui.on_closed(move || {
+            with_app(&w, |app| close_now(app));
+        });
         app.settings = Some(ui);
+    }
+    // the pill stays closed while the settings hang from it
+    for b in &app.bars {
+        b.ui.set_pill_open(false);
+        b.ui.set_settings_open(true);
     }
     let Some(ui) = app.settings.as_ref() else { return };
     fill(ui, &app.cfg);
+    theme(ui, app);
     if page >= 0 {
         ui.set_page(page);
     }
+    place(app);
+    let Some(ui) = app.settings.as_ref() else { return };
+    ui.set_shown(true);
     let _ = ui.show();
     // Bring it in front of whatever has the keyboard.
     ui.window().with_winit_window(|w| w.focus_window());
+}
+
+pub(super) fn theme(ui: &SettingsWindow, app: &App) {
+    let t = &app.theme;
+    let g = ui.global::<SetTheme>();
+    g.set_top(color(t.island_top));
+    g.set_bottom(color(t.island_bottom));
+    g.set_mid(color(t.panel_mid));
+    g.set_panel(color(t.panel_bottom));
+    g.set_card(color(t.card));
+    g.set_accent(color(t.accent));
+    g.set_text(color(t.text));
+    g.set_muted(color(t.muted));
+    ui.set_greeting(app.texts.greeting.clone().into());
+    ui.set_user_initial(app.texts.user_initial.clone().into());
+    if let Some(b) = app.bars.first() {
+        ui.set_has_user_picture(b.ui.get_has_user_picture());
+        ui.set_user_picture(b.ui.get_user_picture());
+    }
+}
+
+/// Put the window right under the pill of the first bar, and point the neck
+/// at the pill. Called on open and every tick while open (the pill moves when
+/// the apps change).
+pub(super) fn place(app: &App) {
+    let (Some(ui), Some(b)) = (app.settings.as_ref(), app.bars.first()) else { return };
+    let bw = b.ui.window();
+    let s = bw.scale_factor();
+    let pos = bw.position();
+    let bar_w = bw.size().width as f32 / s;
+    let (pl, pw, pb) = (b.ui.get_pill_left(), b.ui.get_pill_width(), b.ui.get_pill_bottom());
+    let w = 900.0f32;
+    // centred on the pill, kept on the screen
+    let x = (pl + pw / 2.0 - w / 2.0).clamp(8.0, (bar_w - w - 8.0).max(8.0));
+    // one pixel of overlap so no seam shows between the two windows
+    let y = pb - 1.0;
+    ui.set_neck_x(pl - x);
+    ui.set_neck_w(pw);
+    let p = slint::PhysicalPosition::new(pos.x + (x * s) as i32, pos.y + (y * s) as i32);
+    if ui.window().position() != p {
+        ui.window().set_position(p);
+    }
+}
+
+/// Start folding the card back into the pill; `closed` hides the window.
+pub(super) fn close(app: &App) {
+    if let Some(ui) = app.settings.as_ref() {
+        ui.set_shown(false);
+    }
+}
+
+fn close_now(app: &mut App) {
+    if let Some(ui) = app.settings.as_ref() {
+        let _ = ui.hide();
+    }
+    for b in &app.bars {
+        b.ui.set_settings_open(false);
+    }
+}
+
+pub(super) fn is_open(app: &App) -> bool {
+    app.settings.as_ref().is_some_and(|u| u.window().is_visible())
 }
 
 /// Show a config that changed on disk.

@@ -12,9 +12,9 @@ import { MemApp, MemSplit, WpItem, HitRect, AppItem, WinItem, MenuItem, NotifIte
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, StashItem, TodoItem, CalDay, AgendaItem, TrayItem, TrayItem } from "home.slint";
-import { SettingsWindow, QuickLinkItem } from "settings.slint";
+import { SettingsWindow, QuickLinkItem, SetTheme } from "settings.slint";
 export { MemApp, MemSplit, WpItem } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, QuickLinkItem }
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, QuickLinkItem, SetTheme }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -202,7 +202,12 @@ export component BarWindow inherits Window {
     property <bool> menu-entered: false;
     property <bool> panel-hover: pill-ta.has-hover || (root.menu-open && menu-ta.has-hover);
     property <bool> qs-hover: status-ta.has-hover || (root.menu-open && menu-ta.has-hover);
-    out property <bool> peek: !root.pill-open && !root.start-open && !root.menu-open && (root.hover-peek || root.notif-peek);
+    out property <bool> peek: !root.settings-open && !root.pill-open && !root.start-open && !root.menu-open && (root.hover-peek || root.notif-peek);
+    // settings hang from the pill: keep it closed and say where it is
+    in property <bool> settings-open;
+    out property <length> pill-left: (root.width - root.pill-w-t) / 2 + root.shift-t;
+    out property <length> pill-width: root.pill-w-t;
+    out property <length> pill-bottom: root.top + root.ph;
     // which icon the bulge sits under: the hovered one, or the one whose windows are shown
     property <int> bulge-i: root.apps-hover-i >= 0 ? root.apps-hover-i : root.wins-open ? root.peek-app + 1 : -1;
 
