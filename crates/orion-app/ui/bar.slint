@@ -160,14 +160,20 @@ export component BarWindow inherits Window {
     in property <string> lyric-c;
     // closed pill: the sung line slides up like Spotify's
     property <length> idle-w: 46px + 10px
-        + (root.show-lyric ? min(250px, m-lyr.preferred-width) : root.focus-active || !root.has-media ? m-title.preferred-width : min(210px, m-title.preferred-width))
+        + (root.show-lyric ? root.lyr-box : root.focus-active || !root.has-media ? m-title.preferred-width : min(210px, m-title.preferred-width))
         + (root.focus-active && !root.timer-active ? 10px + m-until.preferred-width : 0px)
         + (root.timer-active ? 10px + 18px + m-timer.preferred-width : 0px)
         + (root.has-media && !root.timer-active && !root.focus-active ? 10px + 18px : 0px);
     m-title := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.focus-active ? "Focus" : root.has-media ? root.media-title : "Nothing playing"; }
-    m-lyr := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.lyr-now == "" ? root.lyric-a : root.lyr-now; }
+    m-lyr := Text { visible: false; font-size: 13.5px; font-weight: 750; text: root.lyr-now == "" ? root.lyric-a : root.lyr-now; }
     m-until := Text { visible: false; font-size: 12px; font-weight: 650; text: "until " + root.focus-until; }
     m-timer := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.timer-text; }
+    // sung share of the current line (0..1), set by Rust ~30 times a second
+    in property <float> lyric-prog;
+    property <string> lyr-cur: root.lyr-now == "" ? root.lyric-a : root.lyr-now;
+    property <length> lyr-box: 260px;
+    property <length> lyr-fs: max(10.5px, min(13.5px, 13.5px * (root.lyr-box / 1px) / max(1, m-lyr.preferred-width / 1px)));
+    property <length> lyr-wipe: root.lyr-k < 0.99 ? 0px : min(root.lyr-box, m-lyr.preferred-width * root.lyr-fs / 13.5px) * root.lyric-prog;
     property <bool> show-lyric: root.has-media && root.playing && root.lyric-a != "" && root.lyric-a != "♪" && !root.focus-active && !root.timer-active;
     property <string> lyr-now;
     property <string> lyr-old;
@@ -452,7 +458,7 @@ export component BarWindow inherits Window {
     property <bool> status-visible: root.qs-open || !root.pill-open || root.battery-text != "" || root.has-weather || root.wifi-bars >= 0;
 
     // Targets: where things are going (no animation). Hit rects use these.
-    property <length> peek-w: clamp(300px, peek-row.preferred-width, 380px);
+    property <length> peek-w: clamp(root.peek-kind == 0 ? 200px : 300px, peek-row.preferred-width, 420px);
     // the pill answers the pointer at once, like the apps island does
     property <bool> pill-hot: pill-ta.has-hover && !root.pill-open && !root.start-open && !root.peek;
     property <length> max-panel-h: root.height - root.top - 14px;
@@ -461,9 +467,11 @@ export component BarWindow inherits Window {
     property <length> pill-r-t: root.start-open || root.pill-open ? 26px : root.peek ? 22px : root.ph / 2;
     // The whole row is centred (at rest): the pill sits off-centre by half the
     // difference between what hangs on its left and on its right.
-    // date/time, pill and apps sit a few px apart and touch (Oriel-like);
-    // the other islands keep the normal gap
-    property <length> touch-gap: 5px;
+    // date/time, pill and apps keep the normal gap at rest; while the
+    // settings or Alt+Tab hang from the pill they slide in and touch
+    // (Charles's rule). The other islands always keep the normal gap.
+    property <bool> touching: root.settings-open || root.switch-open;
+    property <length> touch-gap: root.touching ? 5px : root.gap;
     property <length> left-w: (root.status-visible ? status-row.preferred-width + root.touch-gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
     property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px);
     property <length> shift-t: (root.left-w - root.right-w) / 2;
@@ -537,6 +545,27 @@ export component BarWindow inherits Window {
     // inside both shapes' straight edges, so each end curves in with a notch
     // (never one straight side running from the island into the panel).
     // `pinch` 0..1 narrows it to nothing, for a card that detaches. Absolute px.
+    // The joins' colour: solid where they meet the island and the panel,
+    // a little see-through in the waist between (Oriel-like fade).
+    pure function join-brush(ib: float, py: float) -> brush {
+        let h = max(1, root.height / 1px);
+        let s1 = ib / h * 100%;
+        let s2 = (ib + py) / 2 / h * 100%;
+        let s3 = py / h * 100%;
+        let c = root.island-bottom;
+        let f = root.island-bottom.with-alpha(0.8);
+        return @linear-gradient(180deg, c 0%, c s1, f s2, c s3, c 100%);
+    }
+    // the same fade across a touch between two islands side by side
+    pure function bridge-brush(x1: float, x2: float) -> brush {
+        let w = max(1, root.width / 1px);
+        let s1 = x1 / w * 100%;
+        let s2 = (x1 + x2) / 2 / w * 100%;
+        let s3 = x2 / w * 100%;
+        let c = root.island-bottom;
+        let f = root.island-bottom.with-alpha(0.72);
+        return @linear-gradient(90deg, c 0%, c s1, f s2, c s3, c 100%);
+    }
     pure function join-path(ax: float, aw: float, ib: float, px: float, py: float, pw: float, ph: float, pinch: float) -> string {
         // A short liquid bridge from an island's bottom edge down to a panel
         // that sits a few px below it: it flares out into both with a small
@@ -556,8 +585,10 @@ export component BarWindow inherits Window {
         let half = ((r0 - l0) / 2 - fx) * (1 - pinch * 0.9);
         let l = c - half;
         let rr = c + half;
-        let top = ib - 3;
-        let bot = py + pr;
+        // overlap the island and the panel by a hair only: a deeper overlap
+        // showed as a lighter band across the top of the panel
+        let top = ib - 1;
+        let bot = py + 1.5;
         return "M " + (l - fx) + " " + top + " L " + (l - fx) + " " + ib
             + " Q " + l + " " + ib + " " + l + " " + (ib + h)
             + " L " + l + " " + (py - h)
@@ -823,7 +854,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, root.menu-x-e / 1px, root.menu-y-e / 1px, root.menu-w / 1px, root.menu-h / 1px, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, root.menu-y-e / 1px);
         visible: root.menu-open && root.menu-joined;
     }
     // bridge from the memory island into its card (under the island, so the
@@ -836,7 +867,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, mem-panel.x / 1px, mem-panel.y / 1px, mem-panel.width / 1px, mem-panel.height / 1px, root.mem-pinch);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, mem-panel.y / 1px);
         opacity: mem-panel.opacity;
         visible: mem-panel.opacity > 0.01 && root.mem-card == 2;
     }
@@ -861,7 +892,7 @@ export component BarWindow inherits Window {
     // Separate at rest. When the pill moves or grows to within a few px of
     // a neighbour, a slim liquid waist joins them (Charles's rule).
     // further apart than this (the pill sliding away), they let go
-    property <float> reach: 9;
+    property <float> reach: root.touching ? 9 : 0;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
@@ -874,7 +905,7 @@ export component BarWindow inherits Window {
         viewbox-height: self.height / 1px;
         visible: root.boot-done && n.on && !root.pill-open && !root.start-open;
         commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach);
-        fill: root.island-bottom;
+        fill: root.bridge-brush(n.a, n.b);
     }
 
     // ================= memory island =================
@@ -1143,7 +1174,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, switch-panel.x / 1px, switch-panel.y / 1px, switch-panel.width / 1px, switch-panel.height / 1px, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, switch-panel.y / 1px);
         opacity: switch-panel.opacity;
         visible: switch-panel.opacity > 0.01;
     }
@@ -1171,7 +1202,7 @@ export component BarWindow inherits Window {
             background: root.accent.with-alpha(0.16);
             border-width: 2px;
             border-color: root.accent;
-            animate x, y { duration: 230ms; easing: cubic-bezier(0.25, 1.2, 0.4, 1); }
+            animate x, y { duration: 260ms; easing: cubic-bezier(0.22, 1.15, 0.36, 1); }
         }
         for w[k] in root.switch-items: Rectangle {
             visible: k < root.switch-cols * 3;
@@ -1209,7 +1240,12 @@ export component BarWindow inherits Window {
             }
             swta := TouchArea {
                 clicked => { root.switch-pick(k); }
-                moved => { root.switch-sel = k; }
+                // the lit frame follows the pointer (it glides a beat behind)
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.switch-sel = k;
+                    }
+                }
             }
             if swta.has-hover || k == root.switch-sel: Rectangle {
                 x: parent.width - 30px;
@@ -1333,7 +1369,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, peek-bg.x / 1px, peek-bg.y / 1px, peek-bg.width / 1px, peek-bg.height / 1px, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, peek-bg.y / 1px);
         opacity: peek-bg.opacity;
         visible: peek-bg.visible;
     }
@@ -1346,7 +1382,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, st-panel.x / 1px, st-panel.y / 1px, st-panel.width / 1px, st-panel.height / 1px, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, st-panel.y / 1px);
         visible: false;
     }
     st-panel := Rectangle {
@@ -1713,7 +1749,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, wins-panel.x / 1px, wins-panel.y / 1px, wins-panel.width / 1px, wins-panel.height / 1px, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, wins-panel.y / 1px);
         opacity: wins-panel.opacity;
         visible: wins-panel.shown;
     }
@@ -1727,7 +1763,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, wp-panel.x / 1px, wp-panel.y / 1px, wp-panel.width / 1px, wp-panel.height / 1px, root.wp-pinch);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, wp-panel.y / 1px);
         opacity: wp-panel.opacity;
         visible: wp-panel.opacity > 0.01 && root.wp-card == 2;
     }
@@ -2249,34 +2285,52 @@ export component BarWindow inherits Window {
                         overflow: elide;
                         max-width: 210px;
                     }
+                    // a fixed width while lyrics run, so the islands never move;
+                    // long lines get a smaller type. The line being sung lights
+                    // up from left to right as it goes.
                     if root.show-lyric: Rectangle {
                         clip: true;
-                        min-width: min(250px, m-lyr.preferred-width);
-                        max-width: self.min-width;
-                        lyr-gone := Text {
+                        width: root.lyr-box;
+                        Text {
                             x: 0;
-                            y: -root.lyr-k * 14px;
+                            y: -root.lyr-k * 16px;
                             height: parent.height;
                             width: parent.width;
                             text: root.lyr-old;
-                            opacity: 1 - root.lyr-k;
+                            opacity: (1 - root.lyr-k) * 0.6;
                             color: root.text-c;
-                            font-size: 12.5px;
-                            font-weight: 700;
+                            font-size: root.lyr-fs;
+                            font-weight: 750;
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        lyr-new := Text {
-                            x: 0;
-                            y: (1 - root.lyr-k) * 14px;
-                            height: parent.height;
-                            text: root.lyr-now == "" ? root.lyric-a : root.lyr-now;
+                        Rectangle {
+                            y: (1 - root.lyr-k) * 16px;
                             opacity: root.lyr-k;
-                            color: root.text-c;
-                            font-size: 12.5px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                            overflow: elide;
+                            Text {
+                                x: 0;
+                                height: parent.height;
+                                text: root.lyr-cur;
+                                color: root.text-c.with-alpha(0.42);
+                                font-size: root.lyr-fs;
+                                font-weight: 750;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                x: 0;
+                                width: root.lyr-wipe;
+                                clip: true;
+                                Text {
+                                    x: 0;
+                                    width: root.lyr-box;
+                                    height: parent.height;
+                                    text: root.lyr-cur;
+                                    color: root.text-c;
+                                    font-size: root.lyr-fs;
+                                    font-weight: 750;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                     }
                     if root.focus-active && !root.timer-active: Text {
@@ -2395,6 +2449,35 @@ export component BarWindow inherits Window {
                         level: root.sound-level;
                         tint: root.accent;
                     }
+                    // previous, play/pause, next
+                    if root.peek-kind == 0: HorizontalLayout {
+                        spacing: 0px;
+                        alignment: end;
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            size: 30px;
+                            glyph: 14px;
+                            tint: root.text-c;
+                            commands: "M 1.5 2 L 3.6 2 L 3.6 14 L 1.5 14 Z M 15 2 L 15 14 L 9.2 8 Z M 9.6 2 L 9.6 14 L 3.8 8 Z";
+                            clicked => { root.previous(); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            size: 34px;
+                            glyph: 16px;
+                            tint: root.text-c;
+                            commands: root.playing ? "M 3 2 L 6.5 2 L 6.5 14 L 3 14 Z M 9.5 2 L 13 2 L 13 14 L 9.5 14 Z" : "M 3.5 1.5 L 14 8 L 3.5 14.5 Z";
+                            clicked => { root.play-pause(); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            size: 30px;
+                            glyph: 14px;
+                            tint: root.text-c;
+                            commands: "M 12.4 2 L 14.5 2 L 14.5 14 L 12.4 14 Z M 1 2 L 1 14 L 6.8 8 Z M 6.4 2 L 6.4 14 L 12.2 8 Z";
+                            clicked => { root.next(); }
+                        }
+                    }
                 }
             }
 
@@ -2453,6 +2536,7 @@ export component BarWindow inherits Window {
                 lyric-a: root.lyric-a;
                 lyric-b: root.lyric-b;
                 lyric-c: root.lyric-c;
+                lyric-prog: root.lyric-prog;
                 wx-hours: root.wx-hours;
                 wx-days: root.wx-days;
                 ai-clicked => { root.ai-clicked(); }
@@ -2599,7 +2683,7 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, root.set-x / 1px, root.set-y / 1px, root.set-w / 1px, 600, 0);
-        fill: root.island-bottom;
+        fill: root.join-brush(j.b / 1px, root.set-y / 1px);
         visible: root.settings-open;
     }
 

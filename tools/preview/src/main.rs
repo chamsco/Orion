@@ -242,11 +242,13 @@ fn main() {
     snap("idle-silent");
     ui.set_sound_live(true);
     ui.set_lyric_a("Was so good, so good, so good".into());
+    ui.set_lyric_prog(0.55);
     advance(700);
     snap("lyric-a");
     ui.set_lyric_a("Let me show you where ya went wrong".into());
     advance(120);
     snap("lyric-mid");
+    ui.set_lyric_prog(0.2);
     advance(700);
     snap("lyric-b");
     ui.set_lyric_a("".into());
@@ -298,6 +300,7 @@ fn main() {
         StashItem { kind: 3, title: "Package delivered".into(), sub: "Mail".into(), image: Image::default(), has_image: false },
     ])));
     ui.set_lyric_a("Was so good, so good, so good".into());
+    ui.set_lyric_prog(0.6);
     ui.set_lyric_b("So good".into());
     ui.set_lyric_c("Let me show you where ya went wrong".into());
     ui.set_todos(slint::ModelRc::new(slint::VecModel::from(vec![

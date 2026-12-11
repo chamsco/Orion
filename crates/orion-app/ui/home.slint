@@ -539,6 +539,26 @@ export component HomePanel inherits Rectangle {
     in property <string> lyric-a;
     in property <string> lyric-b;
     in property <string> lyric-c;
+    in property <float> lyric-prog;
+    // the lyric lines rise when the line changes
+    property <float> hk: 1;
+    property <bool> hk-snap;
+    property <bool> hk-kick;
+    animate hk { duration: root.hk-snap ? 0ms : 460ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+    changed lyric-a => {
+        root.hk-snap = true;
+        root.hk = 0;
+        root.hk-kick = true;
+    }
+    Timer {
+        interval: 16ms;
+        running: root.hk-kick;
+        triggered => {
+            root.hk-kick = false;
+            root.hk-snap = false;
+            root.hk = 1;
+        }
+    }
     in property <[WxHour]> wx-hours;
     in property <[WxDay]> wx-days;
     in property <bool> ai-ready;
@@ -784,13 +804,65 @@ export component HomePanel inherits Rectangle {
             }
 
             // ---- synced lyrics ----
-            if root.has-media && root.show-media && root.view < 3 && root.lyric-a != "": VerticalLayout {
-                padding-left: 4px;
-                padding-right: 4px;
-                spacing: 3px;
-                Text { text: root.lyric-a; color: root.pal.text; font-size: 14px; font-weight: 750; wrap: word-wrap; }
-                Text { text: root.lyric-b; color: root.pal.text.with-alpha(0.55); font-size: 13px; font-weight: 650; overflow: elide; }
-                Text { text: root.lyric-c; color: root.pal.text.with-alpha(0.25); font-size: 13px; font-weight: 650; overflow: elide; }
+            // the line being sung is big and lights up left to right; when it
+            // changes, the lines rise and the new one fades in
+            if root.has-media && root.show-media && root.view < 3 && root.lyric-a != "": hlyr := Rectangle {
+                height: 66px;
+                clip: true;
+                property <length> box: self.width - 8px;
+                property <length> fs: max(13px, min(19px, 19px * (self.box / 1px) / max(1, hm-lyr.preferred-width / 1px)));
+                hm-lyr := Text { visible: false; text: root.lyric-a; font-size: 19px; font-weight: 800; }
+                Rectangle {
+                    x: 4px;
+                    y: (1 - root.hk) * 20px;
+                    width: parent.box;
+                    height: parent.height;
+                    Rectangle {
+                        y: 0;
+                        height: 26px;
+                        opacity: 0.35 + 0.65 * root.hk;
+                        Text {
+                            x: 0;
+                            text: root.lyric-a;
+                            color: root.pal.text.with-alpha(0.38);
+                            font-size: hlyr.fs;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            x: 0;
+                            width: root.hk < 0.99 ? 0px : min(parent.width, hm-lyr.preferred-width * hlyr.fs / 19px) * root.lyric-prog;
+                            clip: true;
+                            Text {
+                                x: 0;
+                                width: hlyr.box;
+                                text: root.lyric-a;
+                                color: root.pal.text;
+                                font-size: hlyr.fs;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Text {
+                        y: 30px;
+                        width: parent.width;
+                        text: root.lyric-b;
+                        color: root.pal.text.with-alpha(0.5);
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        y: 49px;
+                        width: parent.width;
+                        text: root.lyric-c;
+                        color: root.pal.text.with-alpha(0.22);
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                }
             }
 
             // ---- timer and focus ----

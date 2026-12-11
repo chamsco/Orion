@@ -59,6 +59,12 @@ pub enum SwitchKey {
     Commit,
 }
 
+/// Alt is held right now (as Windows sees it). A safety net for the
+/// switcher: if its Alt release was missed, the switcher still lets go.
+pub fn alt_held() -> bool {
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
+
 /// Keys for the switcher since the last call, oldest first.
 pub fn take_switch() -> Vec<SwitchKey> {
     std::mem::take(&mut *KEYS.lock().unwrap())

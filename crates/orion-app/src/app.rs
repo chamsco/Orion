@@ -184,6 +184,9 @@ struct App {
     lyrics: lyrics::Handle,
     lyrics_asked: (String, String),
     media_pos: (u64, Instant),
+    /// The lyric line being sung: (start ms, end ms, playing), for the
+    /// left-to-right light-up drawn every frame.
+    lyric_span: Option<(u64, u64, bool)>,
     artwork: Option<Image>,
     glow: Rgba,
     texts: Texts,
@@ -491,6 +494,7 @@ pub fn run() {
         lyrics: lyrics::spawn(),
         lyrics_asked: Default::default(),
         media_pos: (0, Instant::now()),
+        lyric_span: None,
         artwork: None,
         glow: (0x5f, 0x2d, 0x31, 255),
         texts: Texts::default(),
@@ -1445,6 +1449,17 @@ fn tick_region(shared: &Shared) {
     let app = &mut *app;
     let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
     let now = Instant::now();
+    // the sung part of the lyric line, every frame
+    if let Some((start, end, playing)) = app.lyric_span {
+        let pos = app.media_pos.0 + if playing { now.duration_since(app.media_pos.1).as_millis() as u64 } else { 0 };
+        let k = ((pos + 200).saturating_sub(start) as f32 / (end - start) as f32).clamp(0.0, 1.0);
+        let k = (k * 200.0).round() / 200.0;
+        for b in &app.bars {
+            if (b.ui.get_lyric_prog() - k).abs() > 0.001 {
+                b.ui.set_lyric_prog(k);
+            }
+        }
+    }
     if let Some(t) = app.passthrough_until {
         if now < t {
             return;
@@ -1794,6 +1809,9 @@ fn tick_texts(shared: &Shared) {
     t.playing = snap.playing;
     t.elapsed = fmt_mmss(pos.min(snap.duration_ms.max(pos)));
     // synced lyrics: the line being sung and the two after it
+    if !(t.has_media && app.cfg.panel.lyrics) {
+        app.lyric_span = None;
+    }
     if t.has_media && app.cfg.panel.lyrics {
         let key = (snap.title.clone(), snap.artist.clone());
         if key != app.lyrics_asked {
@@ -1801,11 +1819,17 @@ fn tick_texts(shared: &Shared) {
             app.lyrics_asked = key.clone();
         }
         let st = app.lyrics.state.lock().unwrap();
+        app.lyric_span = None;
         if st.key == key && !st.lines.is_empty() {
             let l = &st.lines;
             let at = |i: usize| l.get(i).map(|x| if x.1.is_empty() { "♪".to_string() } else { x.1.clone() }).unwrap_or_default();
             match orion_core::lrc::current(l, pos + 200) {
                 Some(i) => {
+                    let start = l[i].0;
+                    let end = l.get(i + 1).map(|x| x.0).unwrap_or(start + 4000).max(start + 1);
+                    // a line's words fill about 85% of its time; the rest is breath
+                    let end = start + ((end - start) as f32 * 0.85) as u64;
+                    app.lyric_span = Some((start, end.max(start + 1), snap.playing));
                     t.lyric_a = at(i);
                     t.lyric_b = at(i + 1);
                     t.lyric_c = at(i + 2);
@@ -2634,7 +2658,10 @@ fn apply_new_config(app: &mut App, new: Config) {
             *n.lock().unwrap() = Some(v);
         });
     }
-    let recolour = new.appearance != app.cfg.appearance;
+    // Only a colour change re-reads the wallpaper (slow); other appearance
+    // settings (clock, spacing, ...) just update the bars.
+    let recolour = new.appearance.wallpaper_colors != app.cfg.appearance.wallpaper_colors || new.appearance.accent != app.cfg.appearance.accent;
+    let new_walls = new.appearance.wallpapers != app.cfg.appearance.wallpapers;
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
     }
@@ -2658,6 +2685,8 @@ fn apply_new_config(app: &mut App, new: Config) {
     if recolour {
         app.wp_key.clear();
         app.wp_next = Instant::now();
+    } else if new_walls {
+        load_wallpapers(app, false);
     }
 }
 
@@ -2879,7 +2908,25 @@ fn set_peek_model(app: &mut App, idx: usize, ui: &BarWindow, i: usize) {
 /// Keys from the hook: open the switcher, move the selection, pick.
 fn tick_switcher(app: &mut App) {
     let keys = winkey::take_switch();
-    if keys.is_empty() || app.game || app.bars.is_empty() {
+    // Safety nets: Alt already up (its release was missed), or something
+    // else was opened (Start, the pill, a menu): pick and let go.
+    if keys.is_empty() {
+        for i in 0..app.bars.len() {
+            let b = &app.bars[i];
+            if !b.ui.get_switch_open() {
+                continue;
+            }
+            let other = b.ui.get_start_open() || b.ui.get_pill_open() || b.ui.get_menu_open() || b.ui.get_qs_open();
+            let settled = b.switch_at.is_some_and(|t| t.elapsed() > Duration::from_millis(150));
+            if other {
+                switch_close(app, i);
+            } else if settled && !winkey::alt_held() {
+                switch_commit(app, i);
+            }
+        }
+        return;
+    }
+    if app.game || app.bars.is_empty() {
         return;
     }
     let i = app.bars.iter().position(|b| b.ui.get_switch_open()).unwrap_or_else(|| {
