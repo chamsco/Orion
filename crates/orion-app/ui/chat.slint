@@ -11,6 +11,74 @@ export struct ChatTurn {
     error: bool,
 }
 
+// a saved chat in the history list
+export struct ChatSummary {
+    title: string,
+    when: string,
+}
+
+// Orion's own mascot: a little round star-drop with blinking eyes, circled by
+// the three stars of Orion's belt (they spin faster while it thinks).
+export component Mascot inherits Rectangle {
+    in property <length> s: 64px;
+    in property <bool> busy;
+    in property <color> tint: #8fb4ff;
+    width: root.s;
+    height: root.s;
+    property <duration> t: animation-tick();
+    property <float> bob: sin(root.t / 2600ms * 360deg);
+    property <float> blink: mod(root.t / 1ms, 3900) < 150 ? 0.12 : 1;
+    property <duration> lap: root.busy ? 1100ms : 4200ms;
+    // the belt stars behind the body
+    for k in 3: Rectangle {
+        property <angle> a: root.t / root.lap * 360deg + k * 120deg;
+        visible: sin(self.a) < 0;
+        width: root.s * 0.07;
+        height: self.width;
+        x: root.s / 2 + cos(self.a) * root.s * 0.47 - self.width / 2;
+        y: root.s * 0.58 + sin(self.a) * root.s * 0.13 - self.height / 2;
+        border-radius: self.width / 2;
+        background: white;
+        opacity: 0.55;
+    }
+    Rectangle {
+        x: root.s * 0.16;
+        y: root.s * 0.2 + root.bob * root.s * 0.035;
+        width: root.s * 0.68;
+        height: root.s * 0.62;
+        border-radius: root.s * 0.31;
+        background: @linear-gradient(160deg, root.tint.brighter(0.45) 0%, root.tint 55%, root.tint.darker(0.4) 100%);
+        // a soft shine
+        Rectangle {
+            x: parent.width * 0.18;
+            y: parent.height * 0.12;
+            width: parent.width * 0.3;
+            height: parent.height * 0.16;
+            border-radius: self.height / 2;
+            background: #ffffff55;
+        }
+        for e in 2: Rectangle {
+            width: root.s * 0.075;
+            height: root.s * 0.13 * root.blink;
+            x: parent.width * (e == 0 ? 0.33 : 0.67) - self.width / 2;
+            y: parent.height * 0.5 - self.height / 2;
+            border-radius: self.width / 2;
+            background: #101422;
+        }
+    }
+    // and in front of it
+    for k in 3: Rectangle {
+        property <angle> a: root.t / root.lap * 360deg + k * 120deg;
+        visible: sin(self.a) >= 0;
+        width: root.s * 0.1;
+        height: self.width;
+        x: root.s / 2 + cos(self.a) * root.s * 0.47 - self.width / 2;
+        y: root.s * 0.58 + sin(self.a) * root.s * 0.13 - self.height / 2;
+        border-radius: self.width / 2;
+        background: white;
+    }
+}
+
 component SmallButton inherits Rectangle {
     in property <string> icon;
     in property <string> tip;
@@ -48,6 +116,13 @@ export component ChatWindow inherits Window {
     in property <string> model-name;
     // set by Rust after a send: the box empties
     in-out property <string> draft;
+    // the list of saved chats instead of the conversation
+    in-out property <bool> history-open;
+    in property <[ChatSummary]> chats;
+    in-out property <string> query;
+    callback search(string);
+    callback pick-chat(int);
+    callback delete-chat(int);
     callback send(string);
     callback edited(string);
     callback new-chat();
@@ -151,8 +226,21 @@ export component ChatWindow inherits Window {
                 spacing: 6px;
                 y: 2px;
                 SmallButton {
+                    icon: root.history-open ? "chat" : "clock";
+                    clicked => {
+                        root.history-open = !root.history-open;
+                        if (root.history-open) {
+                            root.query = "";
+                            root.search("");
+                        }
+                    }
+                }
+                SmallButton {
                     icon: "plus";
-                    clicked => { root.new-chat(); }
+                    clicked => {
+                        root.history-open = false;
+                        root.new-chat();
+                    }
                 }
                 SmallButton {
                     icon: "close";
@@ -201,12 +289,16 @@ export component ChatWindow inherits Window {
         }
 
         // empty chat
-        if root.has-key && root.turns.length == 0 && !root.busy: VerticalLayout {
+        if root.has-key && root.turns.length == 0 && !root.busy && !root.history-open: VerticalLayout {
             x: 40px;
-            y: 190px;
+            y: 150px;
             width: parent.width - 80px;
             spacing: 8px;
             alignment: start;
+            HorizontalLayout {
+                alignment: center;
+                Mascot { s: 84px; tint: SetTheme.accent; }
+            }
             Text {
                 text: "Ask anything";
                 color: SetTheme.text;
@@ -230,7 +322,7 @@ export component ChatWindow inherits Window {
             width: parent.width;
             height: parent.height - 58px - 78px;
             content-height: list.preferred-height;
-            visible: root.has-key;
+            visible: root.has-key && !root.history-open;
             list := VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -287,18 +379,113 @@ export component ChatWindow inherits Window {
                 }
                 if root.busy: HorizontalLayout {
                     alignment: start;
-                    Rectangle {
-                        width: 58px;
-                        height: 34px;
-                        border-radius: 16px;
-                        background: SetTheme.card;
-                        for k in 3: Rectangle {
-                            x: 15px + k * 11px;
-                            y: 14px - max(0, sin(animation-tick() / 900ms * 360deg - k * 60deg)) * 5px;
-                            width: 6px;
-                            height: 6px;
-                            border-radius: 3px;
-                            background: SetTheme.muted;
+                    Mascot { s: 40px; busy: true; tint: SetTheme.accent; }
+                }
+            }
+        }
+
+        // the saved chats, searchable
+        if root.history-open: Rectangle {
+            x: 0;
+            y: 58px;
+            width: parent.width;
+            height: parent.height - 58px;
+            Rectangle {
+                x: 16px;
+                y: 4px;
+                width: parent.width - 32px;
+                height: 40px;
+                border-radius: 20px;
+                background: #00000038;
+                border-width: 1px;
+                border-color: q.has-focus ? SetTheme.accent.with-alpha(0.55) : #ffffff12;
+                Icon { x: 14px; y: 13px; width: 14px; height: 14px; name: "search"; tint: SetTheme.muted; }
+                if q.text == "": Text {
+                    x: 38px;
+                    text: "Search your chats";
+                    color: SetTheme.muted;
+                    font-size: 13px;
+                }
+                q := TextInput {
+                    x: 38px;
+                    width: parent.width - 52px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    single-line: true;
+                    text <=> root.query;
+                    color: SetTheme.text;
+                    font-size: 13px;
+                    edited => { root.search(self.text); }
+                }
+            }
+            if root.chats.length == 0: VerticalLayout {
+                x: 40px;
+                y: 150px;
+                width: parent.width - 80px;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    alignment: center;
+                    Mascot { s: 64px; tint: SetTheme.accent; }
+                }
+                Text {
+                    text: root.query == "" ? "Your chats will be here." : "No chat matches that.";
+                    color: SetTheme.muted;
+                    font-size: 13.5px;
+                    font-weight: 650;
+                    horizontal-alignment: center;
+                }
+            }
+            Flickable {
+                x: 0;
+                y: 54px;
+                width: parent.width;
+                height: parent.height - 54px - 10px;
+                content-height: hl.preferred-height;
+                hl := VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 4px;
+                    for c[i] in root.chats: Rectangle {
+                        height: 50px;
+                        border-radius: 14px;
+                        background: cta2.has-hover ? #ffffff14 : transparent;
+                        animate background { duration: 120ms; }
+                        Icon { x: 14px; y: 18px; width: 14px; height: 14px; name: "chat"; tint: SetTheme.muted; }
+                        Text {
+                            x: 40px;
+                            y: 8px;
+                            width: parent.width - 100px;
+                            text: c.title;
+                            color: SetTheme.text;
+                            font-size: 13px;
+                            font-weight: 650;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 40px;
+                            y: 27px;
+                            text: c.when;
+                            color: SetTheme.muted;
+                            font-size: 11px;
+                        }
+                        cta2 := TouchArea {
+                            clicked => {
+                                root.history-open = false;
+                                root.pick-chat(i);
+                            }
+                        }
+                        Rectangle {
+                            opacity: cta2.has-hover || dta.has-hover ? 1 : 0;
+                            animate opacity { duration: 120ms; }
+                            x: parent.width - 42px;
+                            y: 11px;
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 14px;
+                            background: dta.has-hover ? #e0505040 : #ffffff10;
+                            Icon { width: 11px; height: 11px; name: "close"; tint: SetTheme.text; }
+                            dta := TouchArea { clicked => { root.delete-chat(i); } }
                         }
                     }
                 }
@@ -307,6 +494,7 @@ export component ChatWindow inherits Window {
 
         // the box
         Rectangle {
+            visible: !root.history-open;
             x: 14px;
             y: parent.height - 66px;
             width: parent.width - 28px;

@@ -132,6 +132,7 @@ struct Texts {
     user_name: String,
     user_initial: String,
     dnd: bool,
+    quiet: bool,
     volume: f32,
     muted: bool,
     mic_present: bool,
@@ -188,6 +189,8 @@ struct App {
     /// left-to-right light-up drawn every frame.
     lyric_span: Option<(u64, u64, bool)>,
     artwork: Option<Image>,
+    /// the artwork shrunk to a few pixels: drawn large it is a soft blur
+    artwork_soft: Option<Image>,
     glow: Rgba,
     texts: Texts,
     game: bool,
@@ -210,6 +213,8 @@ struct App {
     name: Arc<Mutex<Option<String>>>,
     timer: Option<Countdown>,
     focus: Option<Countdown>,
+    /// Do not disturb or a focus session was on last frame.
+    quiet_was: bool,
     passthrough_until: Option<Instant>,
     mouse_was_down: bool,
     menu_target: (String, i32),
@@ -327,6 +332,39 @@ type Shared = Rc<RefCell<App>>;
 
 fn color(c: Rgba) -> Color {
     Color::from_argb_u8(c.3, c.0, c.1, c.2)
+}
+
+/// Average the picture down to 10x10: scaled up again on screen it reads as
+/// a strong blur (no blur filter needed).
+fn soften(w: u32, h: u32, rgba: &[u8]) -> Image {
+    const N: u32 = 10;
+    let mut out = vec![0u8; (N * N * 4) as usize];
+    if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
+        return rgba_image(N, N, &out);
+    }
+    for gy in 0..N {
+        for gx in 0..N {
+            let (x0, x1) = (gx * w / N, ((gx + 1) * w / N).max(gx * w / N + 1));
+            let (y0, y1) = (gy * h / N, ((gy + 1) * h / N).max(gy * h / N + 1));
+            let mut acc = [0u64; 3];
+            let mut n = 0u64;
+            for y in y0..y1.min(h) {
+                for x in x0..x1.min(w) {
+                    let i = ((y * w + x) * 4) as usize;
+                    acc[0] += rgba[i] as u64;
+                    acc[1] += rgba[i + 1] as u64;
+                    acc[2] += rgba[i + 2] as u64;
+                    n += 1;
+                }
+            }
+            let o = ((gy * N + gx) * 4) as usize;
+            for c in 0..3 {
+                out[o + c] = (acc[c] / n.max(1)) as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    rgba_image(N, N, &out)
 }
 
 fn rgba_image(w: u32, h: u32, rgba: &[u8]) -> Image {
@@ -496,6 +534,7 @@ pub fn run() {
         media_pos: (0, Instant::now()),
         lyric_span: None,
         artwork: None,
+        artwork_soft: None,
         glow: (0x5f, 0x2d, 0x31, 255),
         texts: Texts::default(),
         game: false,
@@ -518,6 +557,7 @@ pub fn run() {
         name,
         timer: None,
         focus: None,
+        quiet_was: false,
         passthrough_until: None,
         mouse_was_down: false,
         menu_target: (String::new(), -1),
@@ -1796,6 +1836,7 @@ fn tick_texts(shared: &Shared) {
     if snap.track_rev != app.media_rev {
         app.media_rev = snap.track_rev;
         app.artwork = snap.artwork.as_ref().map(|a| rgba_image(a.width, a.height, &a.rgba));
+        app.artwork_soft = snap.artwork.as_ref().map(|a| soften(a.width, a.height, &a.rgba));
         if let Some(a) = &snap.artwork {
             let (h, s, _) = rgb_to_hsl(a.accent.0, a.accent.1, a.accent.2);
             app.glow = hsl(h, (s * 0.7).min(0.5), 0.30, 255);
@@ -1996,6 +2037,17 @@ fn tick_texts(shared: &Shared) {
     t.user_initial = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "·".into());
     t.user_name = if name.is_empty() { "You".into() } else { name.clone() };
     t.dnd = app.cfg.panel.do_not_disturb;
+    t.quiet = app.cfg.panel.do_not_disturb || app.focus.is_some();
+    if app.quiet_was && !t.quiet {
+        app.alert = Some(Alert {
+            kind: 2,
+            title: "Focus finished".into(),
+            body: "Notifications are back on".into(),
+            image: None,
+            until: now + Duration::from_secs(5),
+        });
+    }
+    app.quiet_was = t.quiet;
     let qs = app.qs.state.lock().unwrap().clone();
     t.volume = match app.vol_override {
         Some((v, until)) if now < until => v,
@@ -2084,6 +2136,7 @@ fn tick_texts(shared: &Shared) {
         push!(user_name, set_user_name);
         push!(user_initial, set_user_initial);
         push!(dnd, set_dnd);
+        push!(quiet, set_quiet);
         push!(volume, set_volume);
         push!(muted, set_muted);
         push!(mic_present, set_mic_present);
@@ -2106,6 +2159,9 @@ fn tick_texts(shared: &Shared) {
             ui.set_has_artwork(app.artwork.is_some());
             if let Some(img) = &app.artwork {
                 ui.set_artwork(img.clone());
+            }
+            if let Some(img) = &app.artwork_soft {
+                ui.set_artwork_soft(img.clone());
             }
             ui.set_glow(color(app.glow));
         }

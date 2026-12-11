@@ -634,7 +634,7 @@ export component HomePanel inherits Rectangle {
             alignment: start;
 
             // ---- you, the date, the time (clock on the name's line) ----
-            if root.view != 7: Rectangle {
+            if root.view != 7 && root.view != 6: Rectangle {
                 height: 46px;
                 head-ta := TouchArea { clicked => { root.close(); } }
                 Text {
@@ -716,7 +716,7 @@ export component HomePanel inherits Rectangle {
             }
 
             // ---- now playing ----
-            if root.has-media && root.show-media && root.view < 3: Rectangle {
+            if root.has-media && root.show-media && root.view != 6 && root.view != 7: Rectangle {
                 height: 72px;
                 border-radius: 16px;
                 background: root.pal.card;
@@ -806,7 +806,7 @@ export component HomePanel inherits Rectangle {
             // ---- synced lyrics ----
             // the line being sung is big and lights up left to right; when it
             // changes, the lines rise and the new one fades in
-            if root.has-media && root.show-media && root.view < 3 && root.lyric-a != "": hlyr := Rectangle {
+            if root.has-media && root.show-media && root.view != 6 && root.view != 7 && root.lyric-a != "": hlyr := Rectangle {
                 height: 66px;
                 clip: true;
                 property <length> box: self.width - 8px;
@@ -817,7 +817,20 @@ export component HomePanel inherits Rectangle {
                     y: (1 - root.hk) * 20px;
                     width: parent.box;
                     height: parent.height;
-                    Rectangle {
+                    // before the first line: three notes bob in turn
+                    if root.lyric-a == "♪": Rectangle {
+                        y: 0;
+                        height: 26px;
+                        for k in 3: Glyph {
+                            x: k * 20px;
+                            y: 5px - max(0, sin(animation-tick() / 1100ms * 360deg - k * 70deg)) * 5px;
+                            width: 15px;
+                            height: 15px;
+                            tint: root.pal.text.with-alpha(0.45 + 0.45 * max(0, sin(animation-tick() / 1100ms * 360deg - k * 70deg)));
+                            commands: "M 6 2 L 14 0.5 L 14 11 A 2.4 2.4 0 1 1 12.4 8.8 L 12.4 3.4 L 7.6 4.3 L 7.6 12.5 A 2.4 2.4 0 1 1 6 10.3 Z";
+                        }
+                    }
+                    if root.lyric-a != "♪": Rectangle {
                         y: 0;
                         height: 26px;
                         opacity: 0.35 + 0.65 * root.hk;
@@ -1397,14 +1410,58 @@ export component HomePanel inherits Rectangle {
                     height: 126px;
                     border-radius: 18px;
                     clip: true;
-                    background: root.wx.day ? @linear-gradient(160deg, #3d6fb6 0%, #6fa3d9 100%) : @linear-gradient(160deg, #1c2350 0%, #2e3a7a 100%);
-                    for k in (root.wx.day ? 0 : 14): Rectangle {
+                    // a living sky: the sun breathes, clouds drift, rain and snow fall,
+                    // stars twinkle (only runs while this view is open)
+                    property <bool> grey: root.wx.sky >= 2;
+                    property <duration> t: animation-tick();
+                    background: root.wx.day
+                        ? (self.grey ? @linear-gradient(160deg, #4d5d74 0%, #7d8ea6 100%) : @linear-gradient(160deg, #3d6fb6 0%, #6fa3d9 100%))
+                        : (self.grey ? @linear-gradient(160deg, #1a1f33 0%, #313a55 100%) : @linear-gradient(160deg, #1c2350 0%, #2e3a7a 100%));
+                    if root.wx.day && root.wx.sky <= 1: Rectangle {
+                        property <float> b: 1 + 0.08 * sin(parent.t / 4000ms * 360deg);
+                        x: parent.width - 86px - 60px * self.b;
+                        y: 58px - 60px * self.b;
+                        width: 120px * self.b;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: @radial-gradient(circle, #fff3c460 0%, #ffd36b18 55%, #ffd36b00 72%);
+                    }
+                    for k in (root.wx.day ? 0 : 16): Rectangle {
                         x: mod(k * 53, 290) * 1px + 20px;
                         y: mod(k * 37, 100) * 1px + 8px;
                         width: mod(k, 3) == 0 ? 2px : 1.5px;
                         height: self.width;
                         border-radius: 1px;
-                        background: #ffffffa0;
+                        background: white;
+                        opacity: 0.35 + 0.5 * (0.5 + 0.5 * sin(parent.t / (1800ms + k * 230ms) * 360deg + k * 40deg));
+                    }
+                    for k in (root.wx.sky >= 1 ? 4 : 0): Rectangle {
+                        property <length> span: parent.width + 160px;
+                        property <float> speed: 1 + mod(k, 2) * 0.6;
+                        x: mod(parent.t / 1ms * 0.012 * self.speed + k * 137, self.span / 1px) * 1px - 140px;
+                        y: 10px + mod(k * 29, 64) * 1px;
+                        width: 110px + mod(k * 41, 60) * 1px;
+                        height: self.width * 0.42;
+                        border-radius: self.height / 2;
+                        background: @radial-gradient(circle, #ffffff40 0%, #ffffff18 50%, #ffffff00 72%);
+                    }
+                    for k in (root.wx.sky == 4 || root.wx.sky == 6 ? 22 : 0): Rectangle {
+                        property <float> f: mod(parent.t / 1ms / 700 + k * 0.37, 1);
+                        x: mod(k * 61, 340) * 1px - 10px + self.f * 14px;
+                        y: -16px + self.f * (parent.height + 20px);
+                        width: 1.4px;
+                        height: 12px;
+                        border-radius: 1px;
+                        background: #dfeaff70;
+                    }
+                    for k in (root.wx.sky == 5 ? 20 : 0): Rectangle {
+                        property <float> f: mod(parent.t / 1ms / 4200 + k * 0.41, 1);
+                        x: mod(k * 67, 330) * 1px + 6px * sin(parent.t / 1500ms * 360deg + k * 50deg);
+                        y: -6px + self.f * (parent.height + 10px);
+                        width: mod(k, 3) == 0 ? 4px : 3px;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: #ffffffc0;
                     }
                     HorizontalLayout {
                         x: 12px;

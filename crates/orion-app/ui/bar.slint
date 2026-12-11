@@ -18,9 +18,9 @@ import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem, SetTheme } from "settings.slint";
-import { ChatWindow, ChatTurn } from "chat.slint";
+import { ChatWindow, ChatTurn, ChatSummary } from "chat.slint";
 export { MemApp, MemSplit, WpItem, SwitchItem } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, QuickLinkItem, SetTheme, WxNow, WxHour, WxDay }
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, WxNow, WxHour, WxDay }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -90,6 +90,8 @@ export component BarWindow inherits Window {
     in property <bool> playing;
     in property <float> progress;
     in property <image> artwork;
+    // the artwork averaged to a few pixels: drawn large it is a soft blur
+    in property <image> artwork-soft;
     in property <bool> has-artwork;
     // sound actually coming out of the speakers, 0..1
     in property <bool> sound-live;
@@ -125,6 +127,8 @@ export component BarWindow inherits Window {
     in property <bool> has-user-picture;
     // quick settings
     in property <bool> dnd;
+    // do not disturb or a focus session: the date/time island says so
+    in property <bool> quiet;
     in property <bool> wifi-present: true;
     in property <bool> wifi-on: true;
     in property <string> wifi-sub: "Livebox-FA94";
@@ -545,15 +549,16 @@ export component BarWindow inherits Window {
     // inside both shapes' straight edges, so each end curves in with a notch
     // (never one straight side running from the island into the panel).
     // `pinch` 0..1 narrows it to nothing, for a card that detaches. Absolute px.
-    // The joins' colour: solid where they meet the island and the panel,
-    // a little see-through in the waist between (Oriel-like fade).
+    // The joins' colour: the island's where they meet the island and the
+    // panel, shading darker in the waist between (never see-through: that
+    // let the wallpaper show as a light line).
     pure function join-brush(ib: float, py: float) -> brush {
         let h = max(1, root.height / 1px);
         let s1 = ib / h * 100%;
         let s2 = (ib + py) / 2 / h * 100%;
         let s3 = py / h * 100%;
         let c = root.island-bottom;
-        let f = root.island-bottom.with-alpha(0.8);
+        let f = root.island-bottom.darker(0.45);
         return @linear-gradient(180deg, c 0%, c s1, f s2, c s3, c 100%);
     }
     // the same fade across a touch between two islands side by side
@@ -563,7 +568,7 @@ export component BarWindow inherits Window {
         let s2 = (x1 + x2) / 2 / w * 100%;
         let s3 = x2 / w * 100%;
         let c = root.island-bottom;
-        let f = root.island-bottom.with-alpha(0.72);
+        let f = root.island-bottom.darker(0.45);
         return @linear-gradient(90deg, c 0%, c s1, f s2, c s3, c 100%);
     }
     pure function join-path(ax: float, aw: float, ib: float, px: float, py: float, pw: float, ph: float, pinch: float) -> string {
@@ -1032,8 +1037,33 @@ export component BarWindow inherits Window {
                         out { animate opacity { duration: 60ms; } }
                     }
                 ]
+            // DND sits in the row's left padding: a layout with an `if` child
+            // does not always re-measure, padding always does
+            if root.quiet && !root.pill-open: HorizontalLayout {
+                x: 12px;
+                height: root.ih;
+                spacing: 4px;
+                Rectangle {
+                    width: 13px;
+                    Icon {
+                        y: (parent.height - 13px) / 2;
+                        width: 13px;
+                        height: 13px;
+                        name: "moon";
+                        tint: root.accent;
+                        stroke-w: 1.5px;
+                    }
+                }
+                Text {
+                    text: "DND";
+                    color: root.text-c;
+                    font-size: 12px;
+                    font-weight: 750;
+                    vertical-alignment: center;
+                }
+            }
             status-row := HorizontalLayout {
-                padding-left: 12px;
+                padding-left: root.quiet && !root.pill-open ? 66px : 12px;
                 padding-right: 12px;
                 spacing: 7px;
                 alignment: start;
@@ -2193,6 +2223,22 @@ export component BarWindow inherits Window {
         // island look when closed
         Rectangle {
             background: @linear-gradient(180deg, root.island-top 0%, root.island-bottom 100%);
+        }
+        // while music plays: the song's artwork, blurred and darkened, behind
+        // the pill (its colours show through, like a frosted window)
+        if root.has-media && root.has-artwork: Rectangle {
+            opacity: root.pill-open || root.start-open ? 0 : root.playing ? 1 : 0.55;
+            animate opacity { duration: 400ms; }
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.artwork-soft;
+                image-fit: fill;
+                image-rendering: smooth;
+            }
+            Rectangle {
+                background: @linear-gradient(180deg, #00000070 0%, #000000a8 100%);
+            }
         }
         // panel look when open: tint at the top, near black below, glow from the artwork
         Rectangle {

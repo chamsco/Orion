@@ -15,13 +15,19 @@ pub(super) struct ChatState {
     pub ui: Option<ChatWindow>,
     pub turns: Vec<ai::Turn>,
     pub loaded: bool,
+    /// every saved chat, newest first; `cur` is the one on screen
+    pub chats: Vec<ai::Chat>,
+    pub cur: Option<u64>,
+    pub query: String,
+    /// the chats the history list shows, by id
+    pub listed: Vec<u64>,
     /// the reply being waited for
     pub waiting: Option<std::sync::mpsc::Receiver<Result<ai::Turn, String>>>,
 }
 
 impl Default for ChatState {
     fn default() -> Self {
-        Self { ui: None, turns: Vec::new(), loaded: false, waiting: None }
+        Self { ui: None, turns: Vec::new(), loaded: false, chats: Vec::new(), cur: None, query: String::new(), listed: Vec::new(), waiting: None }
     }
 }
 
@@ -40,6 +46,51 @@ fn show_turns(app: &App) {
     ui.set_busy(app.chat.waiting.is_some());
 }
 
+/// Keep the chat on screen in the saved list.
+fn persist(app: &mut App) {
+    let c = &mut app.chat;
+    if c.turns.is_empty() {
+        return;
+    }
+    let now = chrono::Local::now().timestamp();
+    let id = c.cur.unwrap_or_else(|| c.chats.iter().map(|x| x.id).max().unwrap_or(0) + 1);
+    c.cur = Some(id);
+    c.chats.retain(|x| x.id != id);
+    c.chats.insert(0, ai::Chat { id, title: ai::title_of(&c.turns), updated: now, turns: c.turns.clone() });
+    ai::save_all(&c.chats);
+}
+
+fn when(ts: i64) -> String {
+    use chrono::{Local, TimeZone};
+    let Some(t) = Local.timestamp_opt(ts, 0).single() else { return String::new() };
+    let today = Local::now().date_naive();
+    let d = t.date_naive();
+    if d == today {
+        format!("Today, {}", t.format("%H:%M"))
+    } else if today.signed_duration_since(d).num_days() == 1 {
+        format!("Yesterday, {}", t.format("%H:%M"))
+    } else {
+        t.format("%-d %b %Y").to_string()
+    }
+}
+
+/// Fill the history list, filtered by the search box.
+fn show_history(app: &mut App) {
+    let q = app.chat.query.to_lowercase();
+    let hits: Vec<&ai::Chat> = app
+        .chat
+        .chats
+        .iter()
+        .filter(|c| q.is_empty() || c.title.to_lowercase().contains(&q) || c.turns.iter().any(|t| t.text.to_lowercase().contains(&q)))
+        .collect();
+    let listed: Vec<u64> = hits.iter().map(|c| c.id).collect();
+    let v: Vec<ChatSummary> = hits.iter().map(|c| ChatSummary { title: c.title.clone().into(), when: when(c.updated).into() }).collect();
+    app.chat.listed = listed;
+    if let Some(ui) = app.chat.ui.as_ref() {
+        ui.set_chats(slint::ModelRc::new(slint::VecModel::from(v)));
+    }
+}
+
 fn send(app: &mut App, text: String) {
     let text = text.trim().to_string();
     if text.is_empty() || app.chat.waiting.is_some() {
@@ -52,7 +103,7 @@ fn send(app: &mut App, text: String) {
         let _ = tx.send(ai::ask(&provider, &model, &history));
     });
     app.chat.waiting = Some(rx);
-    ai::save(&app.chat.turns);
+    persist(app);
     if let Some(ui) = app.chat.ui.as_ref() {
         ui.set_draft("".into());
     }
@@ -67,7 +118,7 @@ pub(super) fn tick(app: &mut App) {
                 let t = r.unwrap_or_else(|e| ai::Turn { mine: false, text: e, raw: None, error: true });
                 app.chat.turns.push(t);
                 app.chat.waiting = None;
-                ai::save(&app.chat.turns);
+                persist(app);
                 show_turns(app);
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -94,7 +145,11 @@ pub(super) fn open(app: &mut App) {
         }
     }
     if !app.chat.loaded {
-        app.chat.turns = ai::load();
+        app.chat.chats = ai::load_all();
+        if let Some(c) = app.chat.chats.first() {
+            app.chat.turns = c.turns.clone();
+            app.chat.cur = Some(c.id);
+        }
         app.chat.loaded = true;
     }
     if app.chat.ui.is_none() {
@@ -122,9 +177,44 @@ pub(super) fn open(app: &mut App) {
         ui.on_new_chat(move || {
             with_app(&w, |app| {
                 app.chat.turns.clear();
+                app.chat.cur = None;
                 app.chat.waiting = None;
-                ai::save(&app.chat.turns);
                 show_turns(app);
+            })
+        });
+        let w = me.clone();
+        ui.on_search(move |q| {
+            with_app(&w, |app| {
+                app.chat.query = q.to_string();
+                show_history(app);
+            })
+        });
+        let w = me.clone();
+        ui.on_pick_chat(move |i| {
+            with_app(&w, |app| {
+                let Some(id) = app.chat.listed.get(i as usize).copied() else { return };
+                if let Some(c) = app.chat.chats.iter().find(|c| c.id == id) {
+                    app.chat.turns = c.turns.clone();
+                    app.chat.cur = Some(id);
+                    // a reply still on its way belongs to the other chat
+                    app.chat.waiting = None;
+                    show_turns(app);
+                }
+            })
+        });
+        let w = me.clone();
+        ui.on_delete_chat(move |i| {
+            with_app(&w, |app| {
+                let Some(id) = app.chat.listed.get(i as usize).copied() else { return };
+                app.chat.chats.retain(|c| c.id != id);
+                if app.chat.cur == Some(id) {
+                    app.chat.turns.clear();
+                    app.chat.cur = None;
+                    app.chat.waiting = None;
+                    show_turns(app);
+                }
+                ai::save_all(&app.chat.chats);
+                show_history(app);
             })
         });
         let w = me.clone();

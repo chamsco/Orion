@@ -83,6 +83,15 @@ fn main() {
     ui.set_progress(0.4);
     ui.set_has_artwork(true);
     ui.set_artwork(solid(64, 64, [170, 60, 60, 255]));
+    {
+        let mut px = Vec::new();
+        for y in 0..10u32 {
+            for x in 0..10u32 {
+                px.extend_from_slice(&[(120 + x * 12) as u8, (40 + y * 10) as u8, (90 + (9 - x) * 10) as u8, 255]);
+            }
+        }
+        ui.set_artwork_soft(Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, 10, 10)));
+    }
     ui.set_greeting("Good evening, Chamy".into());
     ui.set_has_weather(true);
     ui.set_weather_temp("11°".into());
@@ -228,6 +237,11 @@ fn main() {
     }
     advance(1500);
     snap("idle");
+    ui.set_quiet(true);
+    advance(900);
+    snap("idle-dnd");
+    ui.set_quiet(false);
+    advance(900);
     let hits = ui.get_hit_rects();
     for r in hits.iter() {
         println!("hit x={:.0} y={:.0} w={:.0} h={:.0}", r.x, r.y, r.w, r.h);
@@ -795,9 +809,17 @@ fn render_chat(
             turn(true, "thanks", false),
             turn(false, "No connection to the service. Check the internet and try again.", true),
         ], false),
+        ("chat-history", true, vec![], false),
+        ("chat-history-empty", true, vec![], false),
     ];
     for (name, key, turns, busy) in scenes {
         ui.set_has_claude(key);
+        ui.set_history_open(name.starts_with("chat-history"));
+        let sums: Vec<ChatSummary> = if name == "chat-history" {
+            [("What's a good 25-minute focus routine?", "Today, 20:41"), ("Rename 300 photos by date with PowerShell", "Today, 11:02"), ("Trip to Lyon: what to see in two days", "Yesterday, 18:30"), ("Explain the Rust borrow checker simply", "9 Dec 2026")]
+                .iter().map(|(t, w)| ChatSummary { title: (*t).into(), when: (*w).into() }).collect()
+        } else { vec![] };
+        ui.set_chats(slint::ModelRc::new(slint::VecModel::from(sums)));
         ui.set_turns(slint::ModelRc::new(slint::VecModel::from(turns)));
         ui.set_busy(busy);
         for _ in 0..8 {

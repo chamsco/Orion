@@ -182,7 +182,27 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
 }
 
 /// Open the settings window (or bring it forward), on `page`.
+/// Open the settings. If the pill is open or showing a peek, it first
+/// tucks back into its resting shape, then the card grows out of it.
 pub(super) fn open(app: &mut App, page: i32) {
+    let busy = app.bars.iter().any(|b| b.ui.get_pill_open() || b.ui.get_peek() || b.ui.get_start_open());
+    if busy && !is_open(app) {
+        for b in &app.bars {
+            b.ui.set_pill_open(false);
+            if b.ui.get_start_open() {
+                b.ui.invoke_close_start();
+            }
+        }
+        let w = ME.with(|m| m.borrow().clone());
+        slint::Timer::single_shot(std::time::Duration::from_millis(260), move || {
+            with_app(&w, |app| open_now(app, page));
+        });
+        return;
+    }
+    open_now(app, page);
+}
+
+fn open_now(app: &mut App, page: i32) {
     // one card hangs from the pill at a time
     if chat::is_open(app) {
         if let Some(c) = app.chat.ui.as_ref() {
@@ -365,10 +385,13 @@ pub(super) fn open(app: &mut App, page: i32) {
         let w = me.clone();
         ui.on_clear_chat(move || {
             with_app(&w, |app| {
+                // forget every saved chat
                 app.chat.turns.clear();
+                app.chat.chats.clear();
+                app.chat.cur = None;
                 app.chat.waiting = None;
                 app.chat.loaded = true;
-                orion_platform::win::ai::save(&[]);
+                orion_platform::win::ai::save_all(&[]);
             })
         });
         app.settings = Some(ui);

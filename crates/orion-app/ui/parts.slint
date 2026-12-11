@@ -274,11 +274,22 @@ export component Card inherits Rectangle {
     in property <color> base: #ffffff0d;
     callback clicked();
     border-radius: 14px;
-    background: root.base;
+    // frosted glass: a milky sheet, lighter at the top, with a thin bright
+    // rim along the top edge
+    background: @linear-gradient(180deg, root.base.with-alpha(min(1, root.base.alpha / 255 * 1.9)) 0%, root.base 100%);
+    border-width: 1px;
+    border-color: #ffffff12;
     Rectangle {
         border-radius: root.border-radius;
-        background: root.hoverable && ta.has-hover ? #ffffff10 : transparent;
+        background: root.hoverable && ta.has-hover ? #ffffff12 : transparent;
         animate background { duration: 120ms; }
+    }
+    Rectangle {
+        x: root.border-radius * 0.6;
+        y: 0.5px;
+        width: parent.width - root.border-radius * 1.2;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff26 50%, #ffffff00 100%);
     }
     ta := TouchArea { clicked => { root.clicked(); } }
     @children
@@ -290,7 +301,9 @@ export component Chip inherits Rectangle {
     callback clicked();
     height: 32px;
     border-radius: 16px;
-    background: ta.has-hover ? #ffffff26 : #ffffff12;
+    background: ta.has-hover ? @linear-gradient(180deg, #ffffff30 0%, #ffffff1c 100%) : @linear-gradient(180deg, #ffffff20 0%, #ffffff0e 100%);
+    border-width: 1px;
+    border-color: #ffffff14;
     animate background { duration: 120ms; }
     HorizontalLayout {
         padding-left: 14px;

@@ -109,13 +109,45 @@ fn post(url: &str, headers: &[(&str, &str)], body: &str) -> Result<(u16, String)
 }
 
 /// The chat kept on this PC (`chat.json` next to the config's state).
-pub fn load() -> Vec<Turn> {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// One saved conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Chat {
+    pub id: u64,
+    pub title: String,
+    /// seconds since 1970
+    pub updated: i64,
+    pub turns: Vec<Turn>,
 }
 
-pub fn save(turns: &[Turn]) {
-    if let Ok(b) = serde_json::to_vec(turns) {
-        let _ = std::fs::write(path(), b);
+/// The first line of the first message, short.
+pub fn title_of(turns: &[Turn]) -> String {
+    let first = turns.iter().find(|t| t.mine).map(|t| t.text.as_str()).unwrap_or("New chat");
+    let line = first.lines().next().unwrap_or("").trim();
+    let mut s: String = line.chars().take(56).collect();
+    if line.chars().count() > 56 {
+        s.push('…');
+    }
+    if s.is_empty() { "New chat".into() } else { s }
+}
+
+/// Every saved chat, newest first. The single chat of older versions
+/// (chat.json) becomes the first entry.
+pub fn load_all() -> Vec<Chat> {
+    let dir = crate::state::data_dir();
+    if let Some(v) = std::fs::read(dir.join("chats.json")).ok().and_then(|b| serde_json::from_slice::<Vec<Chat>>(&b).ok()) {
+        return v;
+    }
+    let old: Vec<Turn> = std::fs::read(dir.join("chat.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if old.is_empty() {
+        return Vec::new();
+    }
+    vec![Chat { id: 1, title: title_of(&old), updated: chrono::Local::now().timestamp(), turns: old }]
+}
+
+pub fn save_all(chats: &[Chat]) {
+    if let Ok(b) = serde_json::to_vec(chats) {
+        let _ = std::fs::write(crate::state::data_dir().join("chats.json"), b);
+        let _ = std::fs::remove_file(path());
     }
 }
 
