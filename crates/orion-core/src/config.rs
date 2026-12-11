@@ -14,6 +14,24 @@ pub struct Config {
     pub panel: PanelConfig,
     pub search: SearchConfig,
     pub calendar: CalendarConfig,
+    pub ai: AiConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiConfig {
+    /// "claude" or "chatgpt"
+    pub provider: String,
+    /// Anthropic model id
+    pub claude_model: String,
+    /// OpenAI model id (Chat Completions)
+    pub openai_model: String,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self { provider: "claude".into(), claude_model: "claude-opus-5-5".into(), openai_model: "chat-latest".into() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -214,6 +232,7 @@ impl Default for Config {
             panel: PanelConfig::default(),
             search: SearchConfig::default(),
             calendar: CalendarConfig::default(),
+            ai: AiConfig::default(),
         }
     }
 }

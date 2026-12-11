@@ -1,5 +1,6 @@
 //! Current weather for a typed town, from Open-Meteo (free, no key). The
-//! town is geocoded once; the forecast refreshes every 15 minutes. Only the
+//! town is geocoded once (or, left empty, guessed from the internet address
+//! by GeoJS); the forecast refreshes every 15 minutes. Only the
 //! town name and its coordinates leave the machine.
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
@@ -128,6 +129,14 @@ struct Geo {
     results: Option<Vec<Place>>,
 }
 #[derive(Deserialize)]
+struct IpGeo {
+    city: Option<String>,
+    #[serde(default)]
+    latitude: String,
+    #[serde(default)]
+    longitude: String,
+}
+#[derive(Deserialize)]
 struct Place {
     name: String,
     latitude: f64,
@@ -253,16 +262,44 @@ fn worker(st: Arc<Mutex<State>>) {
     let mut place: Option<(String, Place)> = None;
     let mut next = Instant::now();
     let mut asked = (String::new(), false);
+    let mut guessed: Option<String> = None;
+    let mut guess_next = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let (town, f) = {
             let s = st.lock().unwrap();
             (s.town.trim().to_string(), s.fahrenheit)
         };
-        if town.is_empty() {
+        // "off" hides the weather; empty finds the town from the internet
+        // address (GeoJS, once per run)
+        if town.eq_ignore_ascii_case("off") {
             st.lock().unwrap().current = None;
             continue;
         }
+        let town = if town.is_empty() {
+            if guessed.is_none() && Instant::now() >= guess_next {
+                match get("https://get.geojs.io/v1/ip/geo.json").map(|s| serde_json::from_str::<IpGeo>(&s)) {
+                    Ok(Ok(g)) => match (g.city, g.latitude.parse::<f64>(), g.longitude.parse::<f64>()) {
+                        (Some(c), Ok(la), Ok(lo)) if !c.is_empty() => {
+                            tracing::info!("weather: town found from the internet address");
+                            place = Some((format!("@{c}"), Place { name: c.clone(), latitude: la, longitude: lo }));
+                            guessed = Some(format!("@{c}"));
+                        }
+                        _ => guess_next = Instant::now() + Duration::from_secs(600),
+                    },
+                    _ => {
+                        tracing::warn!("weather: could not find the town from the internet address");
+                        guess_next = Instant::now() + Duration::from_secs(120);
+                    }
+                }
+            }
+            match &guessed {
+                Some(g) => g.clone(),
+                None => continue,
+            }
+        } else {
+            town
+        };
         if (town.clone(), f) != asked {
             asked = (town.clone(), f);
             next = Instant::now();

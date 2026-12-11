@@ -1,5 +1,6 @@
 //! Win32 / WinRT code. Every function here is plain and synchronous; threads
 //! and UI wiring live in the app crate.
+pub mod ai;
 pub mod apps;
 pub mod audio;
 pub mod calendar;

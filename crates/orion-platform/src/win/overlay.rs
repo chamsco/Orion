@@ -49,6 +49,10 @@ pub fn float_on_top(h: RawHwnd) {
     super::apps::activate(h);
 }
 
+pub fn is_topmost(h: RawHwnd) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
 pub fn set_visible(h: RawHwnd, visible: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if visible { SW_SHOWNA } else { SW_HIDE });

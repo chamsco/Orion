@@ -200,8 +200,15 @@ fn main() {
         img.save(out.join(format!("{f:03}-{name}.png"))).unwrap();
     };
     let advance = |ms: u64| {
-        t.set(t.get() + Duration::from_millis(ms));
-        slint::platform::update_timers_and_animations();
+        // step like a real event loop so change handlers and kick timers run
+        let mut left = ms;
+        loop {
+            let d = left.min(16);
+            t.set(t.get() + Duration::from_millis(d));
+            slint::platform::update_timers_and_animations();
+            if left <= 16 { break; }
+            left -= d;
+        }
     };
     let at = |x: f32, y: f32| LogicalPosition::new(x, y);
     let move_to = |p: LogicalPosition| ui.window().dispatch_event(WindowEvent::PointerMoved { position: p });
@@ -234,6 +241,16 @@ fn main() {
     advance(300);
     snap("idle-silent");
     ui.set_sound_live(true);
+    ui.set_lyric_a("Was so good, so good, so good".into());
+    advance(700);
+    snap("lyric-a");
+    ui.set_lyric_a("Let me show you where ya went wrong".into());
+    advance(120);
+    snap("lyric-mid");
+    advance(700);
+    snap("lyric-b");
+    ui.set_lyric_a("".into());
+    advance(500);
 
     // app hover at the left end (Start), a middle app, and the right end
     for (tag, i) in [("start", 0usize), ("mid", 5), ("last", n_apps)] {
@@ -583,6 +600,15 @@ fn main() {
     advance(300);
     advance(500);
     snap("status-peek");
+    // slide over to the memory island: the card morphs across
+    let m = ui.get_hit_rects().row_data(0).unwrap();
+    move_to(at(m.x + m.w / 2.0, 20.0));
+    for k in 0..6 {
+        advance(50);
+        snap(&format!("morph-{k}"));
+    }
+    advance(400);
+    snap("morph-end");
     leave();
     advance(900);
 
@@ -656,6 +682,14 @@ fn main() {
     ui.set_timer_active(false);
     advance(600);
     snap("idle-nomedia");
+    { let r = ui.get_hit_rects().row_data(2).unwrap(); println!("PILLW {} {}", r.x, r.w); }
+    ui.set_focus_active(false); advance(600);
+    { let r = ui.get_hit_rects().row_data(2).unwrap(); println!("PILLW-nofocus {} {}", r.x, r.w); }
+    snap("idle-nothing");
+    ui.set_has_media(true); ui.set_media_title("You Know What".into()); advance(600);
+    { let r = ui.get_hit_rects().row_data(2).unwrap(); println!("PILLW-short {} {}", r.x, r.w); }
+    snap("idle-short");
+    ui.set_focus_active(true); advance(600);
 
     // Alt+Tab: the open windows hang from the pill
     if only.as_deref().map_or(true, |o| o.starts_with("alt-tab")) {
@@ -711,6 +745,91 @@ fn main() {
         let pill = (ui.get_pill_left(), ui.get_pill_width(), ui.get_pill_bottom());
         ui.hide().unwrap();
         render_settings(&window, &t, &out, &bg, &bar_px, w, h, pill, theme);
+        render_chat(&window, &t, &out, &bg, &bar_px, w, h, pill, theme);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_chat(
+    window: &Rc<MinimalSoftwareWindow>,
+    t: &Rc<Cell<Duration>>,
+    out: &std::path::Path,
+    bg: &image::RgbaImage,
+    bar_px: &[PremultipliedRgbaColor],
+    bw: u32,
+    bh: u32,
+    pill: (f32, f32, f32),
+    theme: [slint::Color; 8],
+) {
+    let (w, h) = (560u32, 640u32);
+    window.set_size(slint::PhysicalSize::new(w, h));
+    let ui = ChatWindow::new().unwrap();
+    let g = ui.global::<SetTheme>();
+    g.set_top(theme[0]);
+    g.set_bottom(theme[1]);
+    g.set_mid(theme[2]);
+    g.set_panel(theme[3]);
+    g.set_card(theme[4]);
+    g.set_accent(theme[5]);
+    g.set_text(theme[6]);
+    g.set_muted(theme[7]);
+    let (pl, pw, pb) = pill;
+    let sx = (pl + pw / 2.0 - w as f32 / 2.0).clamp(8.0, bw as f32 - w as f32 - 8.0) as i64;
+    let sy = (pb + 9.0) as i64;
+    ui.set_model_name("claude-opus-5-5".into());
+    ui.show().unwrap();
+    let buf = RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]);
+    let turn = |mine: bool, text: &str, error: bool| ChatTurn { mine, text: text.into(), error };
+    let scenes: Vec<(&str, bool, Vec<ChatTurn>, bool)> = vec![
+        ("chat-nokey", false, vec![], false),
+        ("chat-empty", true, vec![], false),
+        ("chat-busy", true, vec![turn(true, "What's a good 25-minute focus routine?", false)], true),
+        ("chat-talk", true, vec![
+            turn(true, "What's a good 25-minute focus routine?", false),
+            turn(false, "Try this:\n\n1. Two minutes: write the one thing you will finish.\n2. Twenty minutes: work on only that, phone in another room.\n3. Three minutes: note where you stopped and what comes next.\n\nThen a five-minute break away from the screen.", false),
+            turn(true, "And if I get distracted halfway?", false),
+            turn(false, "Write the distraction on paper and go back to the task. You deal with the list during the break.", false),
+            turn(true, "thanks", false),
+            turn(false, "No connection to the service. Check the internet and try again.", true),
+        ], false),
+    ];
+    for (name, key, turns, busy) in scenes {
+        ui.set_has_claude(key);
+        ui.set_turns(slint::ModelRc::new(slint::VecModel::from(turns)));
+        ui.set_busy(busy);
+        for _ in 0..8 {
+            t.set(t.get() + Duration::from_millis(60));
+            slint::platform::update_timers_and_animations();
+            window.request_redraw();
+            let mut b = buf.borrow_mut();
+            window.draw_if_needed(|r| {
+                r.render(&mut b, w as usize);
+            });
+        }
+        let b = buf.borrow();
+        let ch = (sy as u32 + h + 12).max(bh);
+        let mut img = image::imageops::resize(bg, bw, ch, image::imageops::FilterType::Triangle);
+        let over = |img: &mut image::RgbaImage, x: u32, y: u32, s: PremultipliedRgbaColor| {
+            let p = *img.get_pixel(x, y);
+            let a = s.alpha as u32;
+            let mix = |src: u8, dst: u8| (src as u32 + dst as u32 * (255 - a) / 255).min(255) as u8;
+            img.put_pixel(x, y, image::Rgba([mix(s.red, p[0]), mix(s.green, p[1]), mix(s.blue, p[2]), 255]));
+        };
+        for y in 0..bh {
+            for x in 0..bw {
+                over(&mut img, x, y, bar_px[(y * bw + x) as usize]);
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let (xx, yy) = (sx + x as i64, sy + y as i64);
+                if xx >= 0 && (xx as u32) < bw && (yy as u32) < ch {
+                    over(&mut img, xx as u32, yy as u32, b[(y * w + x) as usize]);
+                }
+            }
+        }
+        let img = image::imageops::crop_imm(&img, 0, 0, bw, (sy as u32 + h + 12).min(ch)).to_image();
+        img.save(out.join(format!("{name}.png"))).unwrap();
     }
 }
 

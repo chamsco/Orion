@@ -27,6 +27,9 @@ Start `orion.exe` or `orion-guard.exe`; `orion.exe` hands itself over to the gua
 - **Stash alerts:** a new screenshot or finished download shows in the pill for a few seconds (Settings → Notifications).
 - **Stash:** copied text, images and files, new screenshots (Pictures\Screenshots) and finished downloads go in by itself (last 30). Click an item to copy it again (files open), × to remove, *Clear* to empty it. Content that apps mark as private (password managers) is skipped. Kept in `%LOCALAPPDATA%\Orion\stash\`.
 - **Notifications:** click one to open its app; swipe it sideways (past about a third of its width) or press × to dismiss it from Windows too; the bookmark keeps it in the Stash.
+- **AI chat (0.9):** the AI tile in the home panel (or Settings → AI chat → *Open chat*) opens a chat card under the pill. Claude (Anthropic Messages API, `claude-opus-5-5` by default, with the server-side refusal fallback) or ChatGPT (OpenAI Chat Completions, model name in settings), with your own key. Enter sends; *+* starts a new chat. The chat is kept in `%LOCALAPPDATA%\Orion\chat.json`; keys stay sealed in `keys.bin`.
+- **Weather town:** leave *Town* empty to have it guessed from your internet address (GeoJS, once per start); type `off` to hide the weather.
+- **Lyrics in the closed pill:** while a song with synced lyrics plays, the pill shows the line being sung; each new line slides up.
 - **To-do:** type in *Add a task*, Enter to add; click the circle to tick it. Saved in `todo.json`.
 - **Apps island:** shows the apps pinned to your Windows taskbar (until you pin/unpin from Orion's menu, which makes the list Orion's own), then open apps. A dot marks apps with windows. Rest on an app with windows to see them in a peek with live previews; rest on a card to bring that window to the front for a look (minimised ones too; it goes back when you leave); click a card to switch, × or middle-click to close it. Clicking an app with one window switches to it (or minimises it if it is already in front); with several, the click opens the peek.
 - **Date/time peek:** rest on the date/time island for Wi-Fi, Bluetooth, mic, snip and lock buttons and a volume bar (drag or click).
@@ -66,4 +69,4 @@ Overlay hides when Windows reports a fullscreen app/presentation, or when the fo
 One scene per interaction (start-up, hover peeks, click cards, every right-click menu, home views, search, settings, Alt+Tab). `python3 tools/preview/sheet.py <out-dir> sheet.png` puts them all on one contact sheet.
 
 ## Not built yet
-Bar at the bottom, frosted glass, widgets, the AI chat window (keys can already be added; they are sealed with Windows DPAPI in `keys.bin`), Fluent icons, file search in Start, typing to filter in Alt+Tab, installer.
+Bar at the bottom, frosted glass, widgets, Alt+C for the AI chat, streaming replies, Fluent icons, file search in Start, typing to filter in Alt+Tab, installer.

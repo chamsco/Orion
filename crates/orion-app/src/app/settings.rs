@@ -117,6 +117,9 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_show_notifs(cfg.panel.show_notifs);
     ui.set_show_cal(cfg.panel.show_calendar);
     ui.set_town(cfg.weather.town.clone().into());
+    ui.set_ai_provider(if cfg.ai.provider == "chatgpt" { 1 } else { 0 });
+    ui.set_claude_model(cfg.ai.claude_model.clone().into());
+    ui.set_openai_model(cfg.ai.openai_model.clone().into());
     ui.set_fahrenheit(cfg.weather.units == "fahrenheit");
     ui.set_timer_presets(presets_text(&cfg.panel.timer_presets).into());
     ui.set_focus_presets(presets_text(&cfg.panel.focus_presets).into());
@@ -159,6 +162,11 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.panel.show_notifs = ui.get_show_notifs();
     c.panel.show_calendar = ui.get_show_cal();
     c.weather.town = ui.get_town().trim().to_string();
+    c.ai.provider = if ui.get_ai_provider() == 1 { "chatgpt" } else { "claude" }.into();
+    let m = ui.get_claude_model().trim().to_string();
+    c.ai.claude_model = if m.is_empty() { config::AiConfig::default().claude_model } else { m };
+    let m = ui.get_openai_model().trim().to_string();
+    c.ai.openai_model = if m.is_empty() { config::AiConfig::default().openai_model } else { m };
     c.weather.units = if ui.get_fahrenheit() { "fahrenheit" } else { "celsius" }.into();
     c.panel.timer_presets = parse_presets(&ui.get_timer_presets(), &old.panel.timer_presets);
     c.panel.focus_presets = parse_presets(&ui.get_focus_presets(), &old.panel.focus_presets);
@@ -175,6 +183,12 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
 
 /// Open the settings window (or bring it forward), on `page`.
 pub(super) fn open(app: &mut App, page: i32) {
+    // one card hangs from the pill at a time
+    if chat::is_open(app) {
+        if let Some(c) = app.chat.ui.as_ref() {
+            let _ = c.hide();
+        }
+    }
     if app.settings.is_none() {
         let Ok(ui) = SettingsWindow::new() else { return };
         let me = ME.with(|m| m.borrow().clone());
@@ -346,6 +360,17 @@ pub(super) fn open(app: &mut App, page: i32) {
         ui.on_closed(move || {
             with_app(&w, |app| close_now(app));
         });
+        let w = me.clone();
+        ui.on_open_chat(move || with_app(&w, |app| chat::open(app)));
+        let w = me.clone();
+        ui.on_clear_chat(move || {
+            with_app(&w, |app| {
+                app.chat.turns.clear();
+                app.chat.waiting = None;
+                app.chat.loaded = true;
+                orion_platform::win::ai::save(&[]);
+            })
+        });
         app.settings = Some(ui);
     }
     // the pill stays closed while the settings hang from it
@@ -408,8 +433,19 @@ pub(super) fn place(app: &App) {
     let w = 900.0f32;
     // centred on the pill, kept on the screen
     let x = (pl + pw / 2.0 - w / 2.0).clamp(8.0, (bar_w - w - 8.0).max(8.0));
-    // one pixel of overlap so no seam shows between the two windows
-    let y = pb - 1.0;
+    // a few px under the pill: the bar draws the liquid bridges to it
+    let y = pb + 9.0;
+    for bar in &app.bars {
+        bar.ui.set_set_x(x);
+        bar.ui.set_set_y(y);
+        bar.ui.set_set_w(w);
+    }
+    // stay in front of every app (the window can be re-created on show)
+    if let Some(h) = window_hwnd(ui.window()) {
+        if !overlay::is_topmost(h) {
+            overlay::float_on_top(h);
+        }
+    }
     ui.set_neck_x(pl - x);
     ui.set_neck_w(pw);
     let p = slint::PhysicalPosition::new(pos.x + (x * s) as i32, pos.y + (y * s) as i32);
@@ -429,8 +465,10 @@ fn close_now(app: &mut App) {
     if let Some(ui) = app.settings.as_ref() {
         let _ = ui.hide();
     }
-    for b in &app.bars {
-        b.ui.set_settings_open(false);
+    if !chat::is_open(app) {
+        for b in &app.bars {
+            b.ui.set_settings_open(false);
+        }
     }
 }
 

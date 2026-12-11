@@ -343,6 +343,12 @@ export component SettingsWindow inherits Window {
     in-out property <bool> show-notifs;
     in-out property <bool> show-cal;
     in-out property <string> town;
+    // AI chat: 0 Claude, 1 ChatGPT
+    in-out property <int> ai-provider;
+    in-out property <string> claude-model;
+    in-out property <string> openai-model;
+    callback open-chat();
+    callback clear-chat();
     in-out property <bool> fahrenheit;
     in-out property <string> timer-presets;
     in-out property <string> focus-presets;
@@ -862,12 +868,12 @@ export component SettingsWindow inherits Window {
                     title: "Weather";
                     Row {
                         title: "Town";
-                        help: "Empty: no weather.";
+                        help: "Empty: found from your internet address. Type off to hide it.";
                         control-w: 200px;
                         Field {
                             width: 200px;
                             text <=> root.town;
-                            placeholder: "e.g. Paris";
+                            placeholder: "Automatic";
                             committed => { root.changed(); }
                         }
                     }
@@ -1191,8 +1197,60 @@ export component SettingsWindow inherits Window {
                 }
                 Group {
                     Row {
-                        title: "The chat window";
-                        help: "Not built yet: it comes after the rest of your list. The keys you add now will be used then.";
+                        title: "Answer with";
+                        help: "Also switchable at the top of the chat.";
+                        control-w: 200px;
+                        Seg {
+                            width: 200px;
+                            options: ["Claude", "ChatGPT"];
+                            selected <=> root.ai-provider;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Claude model";
+                        help: "claude-opus-5-5 by default. claude-sonnet-5-5 and claude-haiku-5-5 cost less.";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.claude-model;
+                            placeholder: "claude-opus-5-5";
+                            committed => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "ChatGPT model";
+                        help: "Any model name your OpenAI account can use with Chat Completions.";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.openai-model;
+                            placeholder: "chat-latest";
+                            committed => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    Row {
+                        title: "The chat";
+                        help: "Opens from the AI tile in the home panel. Kept on this PC until you start a new one.";
+                        control-w: 230px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                width: 110px;
+                                text: "Open chat";
+                                primary: true;
+                                clicked => { root.open-chat(); }
+                            }
+                            Button {
+                                width: 112px;
+                                text: "Delete chat";
+                                clicked => { root.clear-chat(); }
+                            }
+                        }
                     }
                 }
             }
@@ -1322,7 +1380,7 @@ export component SettingsWindow inherits Window {
                 Group {
                     Row {
                         title: "Weather";
-                        help: "Open-Meteo gets the town you typed.";
+                        help: "Open-Meteo gets the town. With Town empty, GeoJS sees your internet address once per start to guess it.";
                     }
                     Line { }
                     Row {

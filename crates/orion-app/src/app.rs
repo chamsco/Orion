@@ -28,6 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 slint::include_modules!();
 
+mod chat;
 mod settings;
 
 const WALLPAPER_EVERY: Duration = Duration::from_secs(60);
@@ -221,6 +222,7 @@ struct App {
     start_recent: Vec<(String, String)>,
     start_results: Vec<String>,
     settings: Option<SettingsWindow>,
+    chat: chat::ChatState,
     procmem: procmem::Handle,
     procmem_rev: u64,
     calendar: calendar::Handle,
@@ -240,6 +242,8 @@ struct App {
     wp_added: Arc<Mutex<Option<String>>>,
     /// When each app (lowercase exe path) was last in front, as a tick count.
     last_used: HashMap<String, u64>,
+    /// An app started from the apps island, until its first window shows.
+    launching: Option<(String, Instant)>,
     use_tick: u64,
     tray_icons: Vec<tray::TrayIcon>,
     tray_imgs: HashMap<(isize, u32, u64), Image>,
@@ -523,6 +527,7 @@ pub fn run() {
         start_recent: Vec::new(),
         start_results: Vec::new(),
         settings: None,
+        chat: Default::default(),
         procmem: procmem::spawn(),
         procmem_rev: 0,
         calendar: cal_handle,
@@ -541,6 +546,7 @@ pub fn run() {
         wp_paths: Vec::new(),
         wp_added: Arc::default(),
         last_used: HashMap::new(),
+        launching: None,
         use_tick: 0,
         tray_icons: Vec::new(),
         tray_imgs: HashMap::new(),
@@ -563,6 +569,7 @@ pub fn run() {
         picture_shown: false,
     }));
     settings::init(&app);
+    chat::init(&app);
     load_wallpapers(&app.borrow(), false);
 
     sync_monitors(&app);
@@ -697,7 +704,11 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
                     // the taskbar's behaviour: clicking the app in front minimises it
                     Some(&h) if apps::is_foreground(h) => apps::minimize(h),
                     Some(&h) => apps::activate(h),
-                    None => open_entry(e),
+                    None => {
+                        open_entry(e);
+                        app.launching = Some((e.exe.clone(), Instant::now()));
+                        show_launching(app);
+                    }
                 }
             })
         });
@@ -1098,7 +1109,7 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
     }
     {
         let w = weak.clone();
-        ui.on_ai_clicked(move || with_app(&w, |app| settings::open(app, 10)));
+        ui.on_ai_clicked(move || with_app(&w, |app| chat::toggle(app)));
     }
     ui.set_ai_ready(keys::has("anthropic") || keys::has("openai"));
 
@@ -1998,6 +2009,7 @@ fn tick_texts(shared: &Shared) {
             settings::place(app);
         }
     }
+    chat::tick(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -2765,6 +2777,9 @@ fn refresh_apps(app: &mut App) {
         for ((e, _, _), old) in entries.into_iter().zip(app.entries.iter_mut()) {
             old.hwnds = e.hwnds;
         }
+        if app.launching.is_some() {
+            show_launching(app);
+        }
         return;
     }
     let items: Vec<AppItem> = key
@@ -2789,9 +2804,32 @@ fn refresh_apps(app: &mut App) {
         .collect();
     app.apps_key = key;
     app.entries = entries.into_iter().map(|(e, _, _)| e).collect();
+    show_launching(app);
     app.apps_model = items.clone();
     for bar in &app.bars {
         bar.ui.set_apps(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+    }
+}
+
+/// Point the bars at the app that is starting (its icon hops), and stop once
+/// it has a window or after a while.
+fn show_launching(app: &mut App) {
+    let i = match &app.launching {
+        Some((exe, t)) if t.elapsed() < Duration::from_secs(10) => {
+            match app.entries.iter().position(|e| e.exe.eq_ignore_ascii_case(exe)) {
+                Some(i) if app.entries[i].hwnds.is_empty() => i as i32,
+                _ => -1,
+            }
+        }
+        _ => -1,
+    };
+    if i < 0 {
+        app.launching = None;
+    }
+    for bar in &app.bars {
+        if bar.ui.get_launching_i() != i {
+            bar.ui.set_launching_i(i);
+        }
     }
 }
 
@@ -3376,6 +3414,7 @@ fn update_wallpaper(app: &mut App) {
             if let Some(ui) = app.settings.as_ref() {
                 settings::theme(ui, app);
             }
+            chat::theme(app);
         }
     }
     if Instant::now() >= app.wp_next {
