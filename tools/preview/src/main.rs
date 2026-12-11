@@ -130,6 +130,33 @@ fn main() {
                     mi("taskbar", "Show Windows taskbar", "taskbar", false, false, false),
                     mi("quit", "Quit Orion", "power", false, true, false),
                 ],
+                "status" => vec![
+                    mi("", "Date & time", "clock", true, false, false),
+                    mi("datetime", "Date and time settings", "calendar", false, false, false),
+                    mi("weather-town", "Change weather town…", "cloud", false, false, false),
+                    mi("sound", "Sound settings", "volume", false, false, false),
+                ],
+                "start" => vec![
+                    mi("", "Start", "taskbar", true, false, false),
+                    mi("win-start", "Windows Start menu", "taskbar", false, false, false),
+                    mi("orion-start", "Use Orion's Start", "grid", false, false, true),
+                    mi("win-settings", "Settings", "settings", false, false, false),
+                    mi("taskmgr", "Task Manager", "activity", false, false, false),
+                    mi("explorer", "File Explorer", "folder", false, false, false),
+                ],
+                "app" => vec![
+                    mi("", "Capy", "window-plus", true, false, false),
+                    mi("app-new", "New window", "window-plus", false, false, false),
+                    mi("app-pin", "Pin to the bar", "pin", false, false, false),
+                    mi("app-close", "Close window", "close", false, true, false),
+                ],
+                "wallpaper" => vec![
+                    mi("", "Wallpaper", "image", true, false, false),
+                    mi("wp-change", "Change wallpaper…", "image", false, false, false),
+                    mi("wp-add", "Add your own…", "plus", false, false, false),
+                    mi("wp-settings", "Personalisation settings", "settings", false, false, false),
+                    mi("hide-wallpaper", "Remove from the bar", "eye-off", false, true, false),
+                ],
                 _ => vec![
                     mi("", "Memory", "chip", true, false, false),
                     mi("taskmgr", "Open Task Manager", "activity", false, false, false),
@@ -531,6 +558,20 @@ fn main() {
     advance(200);
     snap("menu-app");
     ui.invoke_close_menu();
+    advance(200);
+    // date/time island menu
+    let st = ui.get_hit_rects().row_data(1).unwrap();
+    click(at(st.x + 40.0, 20.0), PointerEventButton::Right);
+    advance(200);
+    snap("menu-status");
+    ui.invoke_close_menu();
+    advance(200);
+    // Windows logo menu
+    click(at(ax + 8.0 + 14.0, 20.0), PointerEventButton::Right);
+    advance(200);
+    snap("menu-start");
+    ui.invoke_close_menu();
+    advance(200);
     // wallpaper pill: peek, then the picker
     let grad = |a: [u8; 3], b: [u8; 3]| {
         let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(160, 90);
@@ -563,6 +604,12 @@ fn main() {
     ui.set_wp_card(0);
     leave();
     advance(800);
+    click(at(wr.x + 20.0, 20.0), PointerEventButton::Right);
+    advance(250);
+    snap("menu-wallpaper");
+    ui.invoke_close_menu();
+    leave();
+    advance(400);
     // no media at all
     ui.set_has_media(false);
     ui.set_timer_active(false);

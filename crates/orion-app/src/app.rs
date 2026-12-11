@@ -1046,6 +1046,13 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
             items.push(mi("weather-town", w, "cloud"));
             items.push(mi("sound", "Sound settings", "volume"));
         }
+        "wallpaper" => {
+            items.push(header("Wallpaper", "image"));
+            items.push(mi("wp-change", "Change wallpaper…", "image"));
+            items.push(mi("wp-add", "Add your own…", "plus"));
+            items.push(mi("wp-settings", "Personalisation settings", "settings"));
+            items.push(MenuItem { danger: true, ..mi("hide-wallpaper", "Remove from the bar", "eye-off") });
+        }
         "start" => {
             items.push(header("Start", "taskbar"));
             items.push(mi("win-start", "Windows Start menu", "taskbar"));
@@ -1080,6 +1087,27 @@ fn menu_action(app: &mut App, id: &str) {
     match id {
         "settings" => settings::open(app, -1),
         "weather-town" => settings::open(app, 3),
+        "wp-change" => {
+            for b in &app.bars {
+                b.ui.set_wp_card(2);
+            }
+            load_wallpapers(app, true);
+        }
+        "wp-add" => {
+            let out = app.wp_added.clone();
+            std::thread::spawn(move || {
+                if let Some(p) = wallpaper::pick_file() {
+                    *out.lock().unwrap() = Some(p);
+                }
+            });
+        }
+        "wp-settings" => user::open("ms-settings:personalization-background", None),
+        "hide-wallpaper" => {
+            let mut new = app.cfg.clone();
+            new.appearance.show_wallpaper = false;
+            apply_new_config(app, new);
+            save_config(app);
+        }
         "dnd" => {
             app.cfg.panel.do_not_disturb = !app.cfg.panel.do_not_disturb;
             save_config(app);

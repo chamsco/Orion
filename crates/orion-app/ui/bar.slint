@@ -176,10 +176,10 @@ export component BarWindow inherits Window {
     in-out property <length> menu-y;
     // which island the menu came from; it hangs from that island
     property <string> menu-src;
-    property <bool> menu-joined: root.menu-src == "memory" || root.menu-src == "status" || root.menu-src == "app" || root.menu-src == "start"
+    property <bool> menu-joined: root.menu-src == "memory" || root.menu-src == "status" || root.menu-src == "app" || root.menu-src == "start" || root.menu-src == "wallpaper"
         || (root.menu-src == "pill" && !root.pill-open && !root.start-open);
-    property <length> menu-ax: root.menu-src == "memory" ? root.mem-x-t : root.menu-src == "status" ? root.status-x-t : root.menu-src == "pill" ? root.pill-x-t : root.apps-x-t;
-    property <length> menu-aw: root.menu-src == "memory" ? root.mem-w-t : root.menu-src == "status" ? root.status-w-t : root.menu-src == "pill" ? root.pill-w-t : root.apps-w-t;
+    property <length> menu-ax: root.menu-src == "wallpaper" ? root.wp-x-t : root.menu-src == "memory" ? root.mem-x-t : root.menu-src == "status" ? root.status-x-t : root.menu-src == "pill" ? root.pill-x-t : root.apps-x-t;
+    property <length> menu-aw: root.menu-src == "wallpaper" ? root.wp-w : root.menu-src == "memory" ? root.mem-w-t : root.menu-src == "status" ? root.status-w-t : root.menu-src == "pill" ? root.pill-w-t : root.apps-w-t;
     property <length> menu-x-e: root.menu-joined
         ? clamp(clamp(root.menu-x, root.menu-ax - root.menu-w + 90px, root.menu-ax + root.menu-aw - 90px), 8px, root.width - root.menu-w - 8px)
         : root.menu-x;
@@ -1359,6 +1359,12 @@ export component BarWindow inherits Window {
                 root.wp-card = root.wp-card == 2 ? 0 : 2;
                 if (root.wp-card == 2) {
                     root.wp-opened();
+                }
+            }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    root.wp-card = 0;
+                    root.ask-menu("wallpaper", -1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
         }
