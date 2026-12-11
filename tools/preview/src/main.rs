@@ -47,6 +47,10 @@ fn main() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let t = Rc::new(Cell::new(Duration::ZERO));
     slint::platform::set_platform(Box::new(P { window: window.clone(), t: t.clone() })).unwrap();
+    if only.as_deref() == Some("settings") {
+        render_settings(&window, &t, &out);
+        return;
+    }
     window.set_size(slint::PhysicalSize::new(w, h));
 
     let ui = BarWindow::new().unwrap();
@@ -323,6 +327,26 @@ fn main() {
     ui.set_panel_view(0);
     advance(200);
     snap("open-tiles-timer");
+    // tiles layout
+    ui.set_week_days(slint::ModelRc::new(slint::VecModel::from(
+        (0..7).map(|i| CalDay { day: 7 + i, in_month: true, today: i == 4 }).collect::<Vec<_>>(),
+    )));
+    ui.set_today_text("Friday, 11 December".into());
+    ui.set_home_tiles(true);
+    snap("warm-tiles");
+    advance(1200);
+    snap("open-tiles");
+    println!("tiles h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    ui.set_panel_view(3);
+    snap("warm-stash");
+    advance(1200);
+    snap("open-tiles-stash");
+    println!("stash h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    advance(1500);
+    println!("stash h later = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    ui.set_panel_view(0);
+    ui.set_home_tiles(false);
+    advance(400);
     // right-click on the panel: pill menu over it
     let p2 = ui.get_hit_rects().row_data(2).unwrap();
     click(at(p2.x + 120.0, 30.0), PointerEventButton::Right);
@@ -385,7 +409,7 @@ fn main() {
     advance(1600);
 
     // Start
-    let pin = |n: &str, c: [u8; 4]| StartApp { name: n.into(), icon: solid(32, 32, c), has_icon: true };
+    let pin = |n: &str, c: [u8; 4]| StartApp { name: n.into(), icon: solid(32, 32, c), has_icon: true, web: false };
     let pinned = vec![
         pin("Bloodborne", [80, 20, 30, 255]), pin("Buzz", [220, 200, 40, 255]), pin("Capy", [200, 200, 210, 255]),
         pin("Cauldron", [170, 150, 200, 255]), pin("Chatterino7", [60, 140, 220, 255]), pin("Cursor", [40, 40, 40, 255]),
@@ -408,7 +432,8 @@ fn main() {
         let all = pinned.clone();
         ui.on_start_search(move |q| {
             let q = q.to_lowercase();
-            let r: Vec<StartApp> = all.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect();
+            let mut r: Vec<StartApp> = all.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect();
+            r.push(StartApp { name: format!("Search Google for \u{201c}{q}\u{201d}").into(), icon: Image::default(), has_icon: false, web: true });
             u.unwrap().set_start_results(slint::ModelRc::new(slint::VecModel::from(r)));
         });
     }
@@ -438,4 +463,56 @@ fn main() {
     ui.set_timer_active(false);
     advance(600);
     snap("idle-nomedia");
+}
+
+fn render_settings(window: &Rc<MinimalSoftwareWindow>, t: &Rc<Cell<Duration>>, out: &std::path::Path) {
+    let (w, h) = (820u32, 580u32);
+    window.set_size(slint::PhysicalSize::new(w, h));
+    let ui = SettingsWindow::new().unwrap();
+    ui.set_version("0.6.0".into());
+    ui.set_start_with_windows(true);
+    ui.set_hide_taskbar(true);
+    ui.set_reserve_top(true);
+    ui.set_orion_start(true);
+    ui.set_peek_on_hover(true);
+    ui.set_show_memory(true);
+    ui.set_wallpaper_colors(true);
+    ui.set_accent(0);
+    ui.set_show_media(true);
+    ui.set_show_stash(true);
+    ui.set_show_todo(true);
+    ui.set_show_notifs(false);
+    ui.set_show_cal(true);
+    ui.set_town("Paris".into());
+    ui.set_timer_presets("5, 10, 25, 45".into());
+    ui.set_focus_presets("25, 50, 90".into());
+    ui.set_game_mode(true);
+    ui.set_game_exes("valorant-win64-shipping.exe, vgc.exe, deadlock.exe, cs2.exe".into());
+    let link = |k: &str, n: &str, u: &str| QuickLinkItem { key: k.into(), name: n.into(), url: u.into() };
+    ui.set_links(slint::ModelRc::new(slint::VecModel::from(vec![
+        link("yt", "YouTube", "https://www.youtube.com/results?search_query={q}"),
+        link("wiki", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={q}"),
+        link("maps", "Google Maps", "https://www.google.com/maps/search/{q}"),
+        link("gh", "GitHub", "https://github.com/search?q={q}"),
+    ])));
+    ui.show().unwrap();
+    let buf = RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]);
+    for page in 0..7 {
+        ui.set_page(page);
+        for _ in 0..3 {
+            t.set(t.get() + Duration::from_millis(300));
+            slint::platform::update_timers_and_animations();
+            window.request_redraw();
+            let mut b = buf.borrow_mut();
+            window.draw_if_needed(|r| {
+                r.render(&mut b, w as usize);
+            });
+        }
+        let b = buf.borrow();
+        let mut img = image::RgbaImage::new(w, h);
+        for (i, px) in b.iter().enumerate() {
+            img.put_pixel(i as u32 % w, i as u32 / w, image::Rgba([px.red, px.green, px.blue, 255]));
+        }
+        img.save(out.join(format!("settings-{page}.png"))).unwrap();
+    }
 }

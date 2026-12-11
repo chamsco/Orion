@@ -26,6 +26,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 slint::include_modules!();
 
+mod settings;
+
 const WALLPAPER_EVERY: Duration = Duration::from_secs(60);
 const PEEK_FOR: Duration = Duration::from_secs(5);
 const MENU_W: f32 = 252.0;
@@ -202,6 +204,7 @@ struct App {
     start_all: Vec<(String, String)>,
     start_recent: Vec<(String, String)>,
     start_results: Vec<String>,
+    settings: Option<SettingsWindow>,
     start_icons: HashMap<String, Image>,
     armed: Option<(String, Instant)>,
     /// Windows taskbar pins: (exe, name, shortcut, icon).
@@ -360,6 +363,7 @@ pub fn run() {
         start_all: Vec::new(),
         start_recent: Vec::new(),
         start_results: Vec::new(),
+        settings: None,
         start_icons: HashMap::new(),
         armed: None,
         taskbar_pins: Vec::new(),
@@ -376,6 +380,7 @@ pub fn run() {
         picture,
         picture_shown: false,
     }));
+    settings::init(&app);
 
     sync_monitors(&app);
     notify::request_access();
@@ -462,6 +467,13 @@ fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
     ui.set_focus_presets(slint::ModelRc::new(slint::VecModel::from(
         cfg.panel.focus_presets.iter().map(|&m| m as i32).collect::<Vec<_>>(),
     )));
+    ui.set_home_tiles(cfg.panel.layout == "tiles");
+    ui.set_show_media(cfg.panel.show_media);
+    ui.set_show_stash(cfg.panel.show_stash);
+    ui.set_show_todo(cfg.panel.show_todo);
+    ui.set_show_notifs(cfg.panel.show_notifs);
+    ui.set_show_cal(cfg.panel.show_calendar);
+    ui.set_peek_on_hover(cfg.shell.peek_on_hover);
 }
 
 /// Run `f` with the app state, unless it is busy (re-entrant UI callback).
@@ -865,16 +877,9 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
 }
 
 fn menu_action(app: &mut App, id: &str) {
-    let path = config::config_path();
     match id {
-        "settings" | "weather-town" => {
-            if id == "weather-town" && app.cfg.weather.town.trim().is_empty() {
-                // Leave an obvious spot to type into.
-                app.cfg.weather.town = String::new();
-                save_config(app);
-            }
-            user::open("notepad.exe", Some(&format!("\"{}\"", path.display())));
-        }
+        "settings" => settings::open(app, -1),
+        "weather-town" => settings::open(app, 3),
         "dnd" => {
             app.cfg.panel.do_not_disturb = !app.cfg.panel.do_not_disturb;
             save_config(app);
@@ -1022,6 +1027,8 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
         if let Some(ab) = bar.appbar.as_mut() {
             ab.reserve_top(x, y, w, (RESERVE_H * bar.scale).round() as i32);
         }
+    } else if let Some(mut ab) = bar.appbar.take() {
+        ab.release();
     }
 }
 
@@ -1592,7 +1599,21 @@ fn tick_lists(app: &mut App) {
                     w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default().into()
                 })
                 .collect();
+            // this week, for the calendar tile
+            let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+            let week: Vec<CalDay> = (0..7)
+                .map(|i| {
+                    let d = monday + chrono::Duration::days(i);
+                    CalDay { day: d.day() as i32, in_month: true, today: d == today }
+                })
+                .collect();
+            let mut today_text = sysinfo::format_date(today.year(), today.month(), today.day(), "dddd d MMMM");
+            if let Some(c) = today_text.chars().next() {
+                today_text = c.to_uppercase().collect::<String>() + &today_text[c.len_utf8()..];
+            }
             for b in &app.bars {
+                b.ui.set_week_days(slint::ModelRc::new(slint::VecModel::from(week.clone())));
+                b.ui.set_today_text(today_text.clone().into());
                 b.ui.set_cal_title(title.clone().into());
                 b.ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
                 if first_weekday_init || b.ui.get_cal_weekdays().row_count() == 0 {
@@ -1668,6 +1689,16 @@ fn reload_config_if_changed(app: &mut App) {
         }
     };
     tracing::info!("config reloaded");
+    if let Some(s) = app.settings.as_ref() {
+        if s.window().is_visible() {
+            settings::refresh(s, &new);
+        }
+    }
+    apply_new_config(app, new);
+}
+
+/// Apply a changed config (from the file or the settings window).
+fn apply_new_config(app: &mut App, new: Config) {
     if new.shell.hide_taskbar != app.cfg.shell.hide_taskbar {
         if new.shell.hide_taskbar {
             taskbar::hide();
@@ -1692,11 +1723,19 @@ fn reload_config_if_changed(app: &mut App) {
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
     }
+    let reserve_changed = new.shell.reserve_top != app.cfg.shell.reserve_top;
     app.cfg = new;
     for b in &app.bars {
         apply_config_to_ui(&b.ui, &app.cfg);
         b.ui.set_orion_start(app.cfg.shell.orion_start);
     }
+    if reserve_changed {
+        let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+        for bar in &mut app.bars {
+            prepare_bar(bar, reserve, game);
+        }
+    }
+    update_winkey(app);
     if recolour {
         app.wp_key.clear();
         app.wp_next = Instant::now();
@@ -1898,7 +1937,7 @@ fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
         }
         // Orion's settings (the config file until the settings window exists)
         "settings" => {
-            user::open("notepad.exe", Some(&format!("\"{}\"", config::config_path().display())));
+            settings::open(app, -1);
             close = true;
         }
         "account" => {
@@ -2008,7 +2047,7 @@ fn update_launch(app: &mut App) {
     let cache = &mut app.start_icons;
     let to_app = |cache: &mut HashMap<String, Image>, l: &LaunchItem| {
         let icon = icon_of(cache, &l.target, &l.icon);
-        StartApp { name: l.name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+        StartApp { name: l.name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), web: false }
     };
     let pins_src: Vec<&LaunchItem> = if g.pins.is_empty() { g.all.iter().take(18).collect() } else { g.pins.iter().collect() };
     let pinned: Vec<StartApp> = pins_src.iter().map(|l| to_app(cache, l)).collect();
@@ -2054,7 +2093,8 @@ fn update_launch(app: &mut App) {
 /// Apps whose name starts with the query first, then word starts, then
 /// anywhere; recent files after apps.
 fn start_search(app: &mut App, ui: &BarWindow, q: &str) {
-    let q = q.trim().to_lowercase();
+    let raw = q.trim().to_string();
+    let q = raw.to_lowercase();
     if q.is_empty() {
         app.start_results.clear();
         ui.set_start_results(slint::ModelRc::default());
@@ -2087,11 +2127,28 @@ fn start_search(app: &mut App, ui: &BarWindow, q: &str) {
             hits.push((r + 10, 0, name.clone(), target.clone()));
         }
     }
+    // `key words` searches a quick-link site first; the web always last
+    let web = |template: &str, words: &str| template.replace("{q}", &config::url_encode(words));
+    if let Some((key, words)) = raw.split_once(' ') {
+        let (key, words) = (key.to_lowercase(), words.trim());
+        if let Some(l) = app.cfg.search.quick_links.iter().find(|l| l.key == key) {
+            if !words.is_empty() {
+                hits.insert(0, (0, 0, format!("Search {} for \u{201c}{words}\u{201d}", l.name), web(&l.url, words)));
+            }
+        }
+    }
+    hits.truncate(7);
+    hits.push((
+        99,
+        0,
+        format!("Search {} for \u{201c}{raw}\u{201d}", app.cfg.search.engine_name()),
+        web(app.cfg.search.engine_url(), &raw),
+    ));
     let items: Vec<StartApp> = hits
         .iter()
         .map(|(_, _, name, target)| {
             let icon = app.start_icons.get(target).cloned();
-            StartApp { name: name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default() }
+            StartApp { name: name.clone().into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), web: target.starts_with("http") }
         })
         .collect();
     app.start_results = hits.into_iter().map(|h| h.3).collect();

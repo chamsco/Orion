@@ -12,7 +12,8 @@ import { HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons,
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, StashItem, TodoItem, CalDay } from "home.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay }
+import { SettingsWindow, QuickLinkItem } from "settings.slint";
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, SettingsWindow, QuickLinkItem }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -128,6 +129,17 @@ export component BarWindow inherits Window {
     in property <string> cal-title;
     in property <[string]> cal-weekdays;
     in property <[CalDay]> cal-days;
+    in property <[CalDay]> week-days;
+    in property <string> today-text;
+    // home panel layout and sections (settings)
+    in property <bool> home-tiles;
+    in property <bool> show-media: true;
+    in property <bool> show-stash: true;
+    in property <bool> show-todo: true;
+    in property <bool> show-notifs: true;
+    in property <bool> show-cal: true;
+    // off: resting on the pill or an app shows nothing; a click opens
+    in property <bool> peek-on-hover: true;
     // the timer just ran out (red ring)
     in property <bool> timer-done;
     // context menu
@@ -392,7 +404,7 @@ export component BarWindow inherits Window {
     // Hover peek appears after a short rest, so passing over does nothing.
     Timer {
         interval: 110ms;
-        running: pill-ta.has-hover && !root.hover-peek && !root.pill-open && !root.start-open;
+        running: root.peek-on-hover && pill-ta.has-hover && !root.hover-peek && !root.pill-open && !root.start-open;
         triggered => { root.hover-peek = true; }
     }
     Timer {
@@ -436,7 +448,7 @@ export component BarWindow inherits Window {
     // both the icon and the peek.
     Timer {
         interval: root.wins-open ? 40ms : 350ms;
-        running: !root.start-open && !root.menu-open && root.apps-hover-i > 0 && root.apps[root.apps-hover-i - 1].windows > 0
+        running: (root.peek-on-hover || root.wins-open) && !root.start-open && !root.menu-open && root.apps-hover-i > 0 && root.apps[root.apps-hover-i - 1].windows > 0
             && !(root.wins-open && root.peek-app == root.apps-hover-i - 1);
         triggered => { root.show-wins(root.apps-hover-i - 1); }
     }
@@ -1306,6 +1318,14 @@ export component BarWindow inherits Window {
                 cal-title: root.cal-title;
                 cal-weekdays: root.cal-weekdays;
                 cal-days: root.cal-days;
+                week-days: root.week-days;
+                today-text: root.today-text;
+                tiles: root.home-tiles;
+                show-media: root.show-media;
+                show-stash: root.show-stash;
+                show-todo: root.show-todo;
+                show-notifs: root.show-notifs;
+                show-cal: root.show-cal;
                 close => {
                     root.pill-open = false;
                     root.panel-view = 0;

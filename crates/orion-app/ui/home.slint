@@ -336,7 +336,18 @@ export component HomePanel inherits Rectangle {
     in property <string> focus-until;
     in property <float> focus-frac;
     in property <[int]> focus-presets;
-    in-out property <int> view: 0; // 0 tiles, 1 timer, 2 focus
+    // 0 main, 1 timer, 2 focus; in tiles layout also 3 stash, 4 to-do,
+    // 5 notifications, 6 calendar (each opens in place)
+    in-out property <int> view: 0;
+    // Layout: one long list (default) or compact tiles that open in place.
+    in property <bool> tiles;
+    in property <bool> show-media: true;
+    in property <bool> show-stash: true;
+    in property <bool> show-todo: true;
+    in property <bool> show-notifs: true;
+    in property <bool> show-cal: true;
+    in property <[CalDay]> week-days;
+    in property <string> today-text;
     // lists
     in property <[StashItem]> stash;
     in property <[TodoItem]> todos;
@@ -371,11 +382,20 @@ export component HomePanel inherits Rectangle {
 
     out property <length> content-h: col.preferred-height;
     // The to-do box has the keyboard (the window must take focus).
-    out property <bool> typing: todo-in.has-focus;
+    out property <bool> typing: root.todo-typing;
+    in-out property <bool> todo-typing;
+    property <bool> sec-stash: root.tiles ? root.view == 3 : root.show-stash;
+    property <bool> sec-todo: root.tiles ? root.view == 4 : root.show-todo;
+    property <bool> sec-notifs: root.tiles ? root.view == 5 : root.show-notifs;
+    property <bool> sec-cal: root.tiles ? root.view == 6 : root.show-cal;
+    changed view => { root.todo-typing = false; }
+    changed tiles => { root.view = 0; }
 
     public function blur() {
-        todo-in.clear-focus();
+        sink.focus();
+        root.todo-typing = false;
     }
+    sink := FocusScope { width: 0; height: 0; }
     public function to-top() {
         flick.content-y = 0;
     }
@@ -464,7 +484,7 @@ export component HomePanel inherits Rectangle {
             }
 
             // ---- now playing ----
-            if root.has-media: Rectangle {
+            if root.has-media && root.show-media && (!root.tiles || root.view < 3): Rectangle {
                 height: 72px;
                 border-radius: 16px;
                 background: root.pal.card;
@@ -632,7 +652,7 @@ export component HomePanel inherits Rectangle {
                             Icon { y: (parent.height - 16px) / 2; name: "back"; tint: root.pal.text; stroke-w: 1.8px; }
                         }
                         Text {
-                            text: root.view == 1 ? "Timer" : "Focus";
+                            text: root.view == 1 ? "Timer" : root.view == 2 ? "Focus" : root.view == 3 ? "Stash" : root.view == 4 ? "To-do" : root.view == 5 ? "Notifications" : "Calendar";
                             color: root.pal.text;
                             font-size: 13.5px;
                             font-weight: 700;
@@ -727,219 +747,325 @@ export component HomePanel inherits Rectangle {
                 }
             }
 
+            // ---- tiles (tiles layout, main view) ----
+            if root.tiles && root.view == 0 && root.show-stash: Card {
+                height: 56px;
+                base: root.pal.card;
+                hoverable: true;
+                clicked => { root.view = 3; }
+                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "keep"; tint: root.pal.muted; stroke-w: 1.5px; }
+                Text { x: 30px; y: 9px; text: "Stash"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                Text { x: parent.width - self.width - 12px; y: 9px; text: root.stash.length > 0 ? root.stash.length + " items" : ""; color: root.pal.muted; font-size: 11px; font-weight: 600; }
+                Text {
+                    x: 12px;
+                    y: 29px;
+                    width: parent.width - 24px;
+                    text: root.stash.length > 0 ? root.stash[0].title : "Copies, screenshots and downloads";
+                    color: root.stash.length > 0 ? root.pal.text : root.pal.muted;
+                    font-size: 13px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+            }
+            if root.tiles && root.view == 0 && (root.show-todo || root.show-notifs): HorizontalLayout {
+                height: 56px;
+                spacing: 8px;
+                if root.show-todo: Card {
+                    base: root.pal.card;
+                    hoverable: true;
+                    clicked => { root.view = 4; }
+                    Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "check"; tint: root.pal.muted; stroke-w: 1.6px; }
+                    Text { x: 30px; y: 9px; text: "To-do"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                    Text {
+                        x: 12px;
+                        y: 29px;
+                        width: parent.width - 24px;
+                        text: root.todo-left > 0 ? root.todo-left + " to do" : "Nothing to do";
+                        color: root.todo-left > 0 ? root.pal.text : root.pal.muted;
+                        font-size: 13px;
+                        font-weight: 650;
+                        overflow: elide;
+                    }
+                }
+                if root.show-notifs: Card {
+                    base: root.pal.card;
+                    hoverable: true;
+                    clicked => { root.view = 5; }
+                    Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "bell"; tint: root.pal.muted; stroke-w: 1.5px; }
+                    Text { x: 30px; y: 9px; text: "Notifications"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                    Text { x: parent.width - self.width - 12px; y: 9px; text: root.notifs.length > 0 ? "" + root.notifs.length : ""; color: root.pal.muted; font-size: 11px; font-weight: 600; }
+                    Text {
+                        x: 12px;
+                        y: 29px;
+                        width: parent.width - 24px;
+                        text: root.notifs.length > 0 ? root.notifs[0].title : "Nothing new";
+                        color: root.notifs.length > 0 ? root.pal.text : root.pal.muted;
+                        font-size: 13px;
+                        font-weight: 650;
+                        overflow: elide;
+                    }
+                }
+            }
+            if root.tiles && root.view == 0 && root.show-cal: Card {
+                height: 74px;
+                base: root.pal.card;
+                hoverable: true;
+                clicked => { root.view = 6; }
+                Text { x: 12px; y: 9px; text: root.today-text; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                property <length> cw: (self.width - 16px) / 7;
+                for w[i] in root.cal-weekdays: Text {
+                    x: 8px + i * parent.cw;
+                    y: 28px;
+                    width: parent.cw;
+                    text: w;
+                    color: root.pal.muted;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                for d[i] in root.week-days: Rectangle {
+                    x: 8px + i * parent.cw + (parent.cw - 24px) / 2;
+                    y: 44px;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    background: d.today ? root.pal.accent : transparent;
+                    Text {
+                        text: d.day;
+                        color: d.today ? root.pal.on-tile : root.pal.text;
+                        font-size: 11.5px;
+                        font-weight: d.today ? 800 : 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
             // ---- stash ----
-            SectionHead {
-                pal: root.pal;
-                title: "Stash";
-                note: root.stash.length > 0 ? "" + root.stash.length : "";
-                action: root.stash.length > 0 ? "Clear" : "";
-                act => { root.stash-clear(); }
-            }
-            if root.stash.length == 0: Text {
-                text: "Copied text and pictures, new screenshots and downloads land here.";
-                color: root.pal.muted;
-                font-size: 11.5px;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-            if root.stash.length > 0: Flickable {
-                height: 78px;
-                content-width: root.stash.length * 94px - 8px;
-                interactive: true;
-                for s[k] in root.stash: StashTile {
-                    x: k * 94px;
-                    y: 0;
+            if root.sec-stash: VerticalLayout {
+                spacing: 10px;
+                SectionHead {
                     pal: root.pal;
-                    it: s;
-                    use => { root.stash-use(k); }
-                    remove => { root.stash-remove(k); }
+                    title: "Stash";
+                    note: root.stash.length > 0 ? "" + root.stash.length : "";
+                    action: root.stash.length > 0 ? "Clear" : "";
+                    act => { root.stash-clear(); }
+                }
+                if root.stash.length == 0: Text {
+                    text: "Copied text and pictures, new screenshots and downloads land here.";
+                    color: root.pal.muted;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                if root.stash.length > 0: Flickable {
+                    height: 78px;
+                    content-width: root.stash.length * 94px - 8px;
+                    interactive: true;
+                    for s[k] in root.stash: StashTile {
+                        x: k * 94px;
+                        y: 0;
+                        pal: root.pal;
+                        it: s;
+                        use => { root.stash-use(k); }
+                        remove => { root.stash-remove(k); }
+                    }
                 }
             }
 
             // ---- to-do ----
-            SectionHead {
-                pal: root.pal;
-                title: "To-do";
-                note: root.todo-left > 0 ? root.todo-left + " left" : "";
-            }
-            for t[k] in root.todos: Rectangle {
-                height: 30px;
-                border-radius: 9px;
-                background: tra.has-hover ? #ffffff0c : transparent;
-                tra := TouchArea { clicked => { root.todo-toggle(k); } }
-                Rectangle {
-                    x: 6px;
-                    y: (parent.height - 18px) / 2;
-                    width: 18px;
-                    height: 18px;
+            if root.sec-todo: VerticalLayout {
+                spacing: 10px;
+                SectionHead {
+                    pal: root.pal;
+                    title: "To-do";
+                    note: root.todo-left > 0 ? root.todo-left + " left" : "";
+                }
+                for t[k] in root.todos: Rectangle {
+                    height: 30px;
                     border-radius: 9px;
-                    border-width: t.done ? 0px : 1.5px;
-                    border-color: root.pal.muted;
-                    background: t.done ? root.pal.accent : transparent;
-                    if t.done: Icon { x: 2px; y: 2px; width: 14px; height: 14px; name: "check"; tint: root.pal.on-tile; stroke-w: 2px; }
-                }
-                tt := Text {
-                    x: 32px;
-                    width: parent.width - 32px - 34px;
-                    text: t.text;
-                    color: t.done ? root.pal.muted : root.pal.text;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if t.done: Rectangle {
-                    x: 32px;
-                    y: parent.height / 2;
-                    width: min(tt.width, tt.preferred-width);
-                    height: 1.2px;
-                    background: root.pal.muted;
+                    background: tra.has-hover ? #ffffff0c : transparent;
+                    tra := TouchArea { clicked => { root.todo-toggle(k); } }
+                    Rectangle {
+                        x: 6px;
+                        y: (parent.height - 18px) / 2;
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        border-width: t.done ? 0px : 1.5px;
+                        border-color: root.pal.muted;
+                        background: t.done ? root.pal.accent : transparent;
+                        if t.done: Icon { x: 2px; y: 2px; width: 14px; height: 14px; name: "check"; tint: root.pal.on-tile; stroke-w: 2px; }
+                    }
+                    tt := Text {
+                        x: 32px;
+                        width: parent.width - 32px - 34px;
+                        text: t.text;
+                        color: t.done ? root.pal.muted : root.pal.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if t.done: Rectangle {
+                        x: 32px;
+                        y: parent.height / 2;
+                        width: min(tt.width, tt.preferred-width);
+                        height: 1.2px;
+                        background: root.pal.muted;
+                    }
+                    Rectangle {
+                        x: parent.width - 28px;
+                        y: 4px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        opacity: tra.has-hover ? 1 : 0;
+                        background: dta.has-hover ? #ffffff26 : transparent;
+                        Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
+                        dta := TouchArea { clicked => { root.todo-remove(k); } }
+                    }
                 }
                 Rectangle {
-                    x: parent.width - 28px;
-                    y: 4px;
-                    width: 22px;
-                    height: 22px;
+                    height: 34px;
                     border-radius: 11px;
-                    opacity: tra.has-hover ? 1 : 0;
-                    background: dta.has-hover ? #ffffff26 : transparent;
-                    Icon { x: 4px; y: 4px; width: 14px; height: 14px; name: "close"; tint: root.pal.muted; stroke-w: 1.6px; }
-                    dta := TouchArea { clicked => { root.todo-remove(k); } }
-                }
-            }
-            Rectangle {
-                height: 34px;
-                border-radius: 11px;
-                background: todo-in.has-focus ? #ffffff14 : #ffffff0a;
-                Icon { x: 10px; y: 9px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
-                if todo-in.text == "": Text {
-                    x: 34px;
-                    text: "Add a task";
-                    color: root.pal.muted;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-                todo-in := TextInput {
-                    x: 34px;
-                    width: parent.width - 44px;
-                    color: root.pal.text;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    single-line: true;
-                    accepted => {
-                        if (self.text != "") {
-                            root.todo-add(self.text);
-                            self.text = "";
-                        }
+                    background: todo-in.has-focus ? #ffffff14 : #ffffff0a;
+                    Icon { x: 10px; y: 9px; name: "plus"; tint: root.pal.muted; stroke-w: 1.6px; }
+                    if todo-in.text == "": Text {
+                        x: 34px;
+                        text: "Add a task";
+                        color: root.pal.muted;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
                     }
-                    key-pressed(e) => {
-                        if (e.text == Key.Escape) {
-                            self.text = "";
-                            self.clear-focus();
-                            return accept;
+                    todo-in := TextInput {
+                        x: 34px;
+                        width: parent.width - 44px;
+                        color: root.pal.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => {
+                            if (self.text != "") {
+                                root.todo-add(self.text);
+                                self.text = "";
+                            }
                         }
-                        reject
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                self.text = "";
+                                self.clear-focus();
+                                return accept;
+                            }
+                            reject
+                        }
                     }
                 }
             }
 
             // ---- notifications ----
-            SectionHead {
-                pal: root.pal;
-                title: "Notifications";
-                note: root.notifs.length > 0 ? "" + root.notifs.length : "";
-                action: root.notifs.length > 1 ? "Clear all" : "";
-                act => { root.notif-clear(); }
-            }
-            if root.notifs.length == 0 && !root.notif-denied: Text {
-                text: "Nothing new.";
-                color: root.pal.muted;
-                font-size: 11.5px;
-                font-weight: 600;
-            }
-            for n[k] in root.notifs: NotifCard {
-                pal: root.pal;
-                n: n;
-                open => { root.notif-open(k); }
-                dismiss => { root.notif-dismiss(k); }
-                keep => { root.notif-keep(k); }
-            }
-            if root.notif-denied: Card {
-                height: 44px;
-                base: root.pal.card;
-                hoverable: true;
-                clicked => { root.open-notif-settings(); }
-                Icon { x: 14px; y: 14px; name: "bell"; tint: root.pal.muted; }
-                Text {
-                    x: 40px;
-                    y: 13px;
-                    text: "Allow notification access to see them here";
+            if root.sec-notifs: VerticalLayout {
+                spacing: 10px;
+                SectionHead {
+                    pal: root.pal;
+                    title: "Notifications";
+                    note: root.notifs.length > 0 ? "" + root.notifs.length : "";
+                    action: root.notifs.length > 1 ? "Clear all" : "";
+                    act => { root.notif-clear(); }
+                }
+                if root.notifs.length == 0 && !root.notif-denied: Text {
+                    text: "Nothing new.";
                     color: root.pal.muted;
-                    font-size: 12px;
+                    font-size: 11.5px;
                     font-weight: 600;
+                }
+                for n[k] in root.notifs: NotifCard {
+                    pal: root.pal;
+                    n: n;
+                    open => { root.notif-open(k); }
+                    dismiss => { root.notif-dismiss(k); }
+                    keep => { root.notif-keep(k); }
+                }
+                if root.notif-denied: Card {
+                    height: 44px;
+                    base: root.pal.card;
+                    hoverable: true;
+                    clicked => { root.open-notif-settings(); }
+                    Icon { x: 14px; y: 14px; name: "bell"; tint: root.pal.muted; }
+                    Text {
+                        x: 40px;
+                        y: 13px;
+                        text: "Allow notification access to see them here";
+                        color: root.pal.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
                 }
             }
 
             // ---- calendar ----
-            Rectangle {
-                height: 26px;
-                Text {
-                    x: 4px;
-                    text: root.cal-title;
-                    color: root.pal.text;
-                    font-size: 13px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                IconButton {
-                    x: parent.width - 58px;
-                    y: -1px;
-                    size: 28px;
-                    glyph: 14px;
-                    tint: root.pal.muted;
-                    commands: "M 10.5 2.5 L 4.5 8 L 10.5 13.5 L 11.6 12.4 L 6.8 8 L 11.6 3.6 Z";
-                    clicked => { root.cal-shift(-1); }
-                }
-                IconButton {
-                    x: parent.width - 28px;
-                    y: -1px;
-                    size: 28px;
-                    glyph: 14px;
-                    tint: root.pal.muted;
-                    commands: "M 5.5 2.5 L 11.5 8 L 5.5 13.5 L 4.4 12.4 L 9.2 8 L 4.4 3.6 Z";
-                    clicked => { root.cal-shift(1); }
-                }
-            }
-            Rectangle {
-                property <length> cw: self.width / 7;
-                height: 20px + ceil(root.cal-days.length / 7) * 32px;
-                for w[i] in root.cal-weekdays: Text {
-                    x: i * parent.cw;
-                    y: 0;
-                    width: parent.cw;
-                    height: 16px;
-                    text: w;
-                    color: root.pal.muted;
-                    font-size: 11px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                for d[i] in root.cal-days: Rectangle {
-                    x: mod(i, 7) * parent.cw + (parent.cw - 28px) / 2;
-                    y: 20px + floor(i / 7) * 32px;
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 14px;
-                    background: d.today ? root.pal.accent : transparent;
+            if root.sec-cal: VerticalLayout {
+                spacing: 10px;
+                Rectangle {
+                    height: 26px;
                     Text {
-                        text: d.day;
-                        color: d.today ? root.pal.on-tile : d.in-month ? root.pal.text : root.pal.muted.transparentize(0.45);
-                        font-size: 12px;
-                        font-weight: d.today ? 800 : 600;
-                        horizontal-alignment: center;
+                        x: 4px;
+                        text: root.cal-title;
+                        color: root.pal.text;
+                        font-size: 13px;
+                        font-weight: 700;
                         vertical-alignment: center;
+                    }
+                    IconButton {
+                        x: parent.width - 58px;
+                        y: -1px;
+                        size: 28px;
+                        glyph: 14px;
+                        tint: root.pal.muted;
+                        commands: "M 10.5 2.5 L 4.5 8 L 10.5 13.5 L 11.6 12.4 L 6.8 8 L 11.6 3.6 Z";
+                        clicked => { root.cal-shift(-1); }
+                    }
+                    IconButton {
+                        x: parent.width - 28px;
+                        y: -1px;
+                        size: 28px;
+                        glyph: 14px;
+                        tint: root.pal.muted;
+                        commands: "M 5.5 2.5 L 11.5 8 L 5.5 13.5 L 4.4 12.4 L 9.2 8 L 4.4 3.6 Z";
+                        clicked => { root.cal-shift(1); }
+                    }
+                }
+                Rectangle {
+                    property <length> cw: self.width / 7;
+                    height: 20px + ceil(root.cal-days.length / 7) * 32px;
+                    for w[i] in root.cal-weekdays: Text {
+                        x: i * parent.cw;
+                        y: 0;
+                        width: parent.cw;
+                        height: 16px;
+                        text: w;
+                        color: root.pal.muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    for d[i] in root.cal-days: Rectangle {
+                        x: mod(i, 7) * parent.cw + (parent.cw - 28px) / 2;
+                        y: 20px + floor(i / 7) * 32px;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: d.today ? root.pal.accent : transparent;
+                        Text {
+                            text: d.day;
+                            color: d.today ? root.pal.on-tile : d.in-month ? root.pal.text : root.pal.muted.transparentize(0.45);
+                            font-size: 12px;
+                            font-weight: d.today ? 800 : 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }

@@ -125,3 +125,49 @@ pub fn account_picture(size: u32) -> Option<(u32, u32, Vec<u8>)> {
     let sq = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).thumbnail(size, size).to_rgba8();
     Some((sq.width(), sq.height(), sq.into_raw()))
 }
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "Orion";
+
+/// The command that starts Orion at sign-in: the guard next to this exe
+/// (it starts orion.exe and puts the taskbar back after any exit).
+fn startup_command() -> String {
+    let me = std::env::current_exe().unwrap_or_default();
+    let guard = me.with_file_name("orion-guard.exe");
+    let exe = if guard.exists() { guard } else { me };
+    format!("\"{}\"", exe.display())
+}
+
+/// Whether Orion starts with Windows (a value under HKCU\...\Run).
+pub fn starts_with_windows() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let (k, v) = (wide(RUN_KEY), wide(RUN_VALUE));
+    let mut len = 0u32;
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(v.as_ptr()), RRF_RT_REG_SZ, None, None, Some(&mut len)).is_ok()
+    }
+}
+
+/// Turn starting with Windows on or off. Per user; no admin rights needed.
+pub fn set_starts_with_windows(on: bool) -> bool {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+    };
+    let (k, v) = (wide(RUN_KEY), wide(RUN_VALUE));
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), None, KEY_SET_VALUE, &mut key).is_err() {
+            return false;
+        }
+        let ok = if on {
+            let cmd = wide(&startup_command());
+            let bytes = std::slice::from_raw_parts(cmd.as_ptr() as *const u8, cmd.len() * 2);
+            RegSetValueExW(key, PCWSTR(v.as_ptr()), None, REG_SZ, Some(bytes)).is_ok()
+        } else {
+            let r = RegDeleteValueW(key, PCWSTR(v.as_ptr()));
+            r.is_ok() || r == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND
+        };
+        let _ = RegCloseKey(key);
+        ok
+    }
+}

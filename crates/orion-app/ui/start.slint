@@ -6,6 +6,7 @@ export struct StartApp {
     name: string,
     icon: image,
     has-icon: bool,
+    web: bool,
 }
 
 export struct RecentItem {
@@ -317,6 +318,7 @@ export component StartPanel inherits Rectangle {
                     icon: a.icon;
                     has-icon: a.has-icon;
                     fill: root.pal.accent-soft;
+                    if a.web: Icon { name: "search"; tint: root.pal.text; }
                 }
                 Text {
                     x: 48px;

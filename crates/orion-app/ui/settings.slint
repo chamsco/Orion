@@ -1,0 +1,722 @@
+// Orion settings: a normal window with a sidebar of pages. Every control
+// writes its property and calls `changed()`; Rust reads them all back,
+// saves the config and applies it at once (no Save button).
+
+import { Icon } from "parts.slint";
+
+export struct QuickLinkItem {
+    key: string,
+    name: string,
+    url: string,
+}
+
+global S {
+    out property <color> bg: #141418;
+    out property <color> side: #1b1b21;
+    out property <color> card: #ffffff0a;
+    out property <color> line: #ffffff12;
+    out property <color> text: #f2f2f5;
+    out property <color> muted: #9a9aa6;
+    out property <color> accent: #8ab4ff;
+}
+
+component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    callback toggled();
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.on ? S.accent : #ffffff24;
+    animate background { duration: 140ms; }
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        y: 3px;
+        x: root.on ? root.width - 19px : 3px;
+        border-radius: 8px;
+        background: root.on ? #101014 : #e6e6ea;
+        animate x { duration: 180ms; easing: ease-out-back; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.on = !root.on;
+            root.toggled();
+        }
+    }
+}
+
+// One setting: title and a line of help on the left, the control on the right.
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> help;
+    in property <length> control-w: 40px;
+    min-height: root.help == "" ? 44px : max(58px, ht.preferred-height + 42px);
+    Text {
+        x: 16px;
+        y: root.help == "" ? (parent.height - self.height) / 2 : 11px;
+        width: parent.width - root.control-w - 48px;
+        text: root.title;
+        color: S.text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    ht := Text {
+        visible: root.help != "";
+        x: 16px;
+        y: 31px;
+        width: parent.width - root.control-w - 48px;
+        text: root.help;
+        color: S.muted;
+        font-size: 11.5px;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        x: parent.width - root.control-w - 16px;
+        width: root.control-w;
+        @children
+    }
+}
+
+component Group inherits Rectangle {
+    in property <string> title;
+    VerticalLayout {
+        spacing: 8px;
+        if root.title != "": Text {
+            text: root.title;
+            color: S.muted;
+            font-size: 11.5px;
+            font-weight: 700;
+        }
+        Rectangle {
+            border-radius: 12px;
+            background: S.card;
+            VerticalLayout {
+                @children
+            }
+        }
+    }
+}
+
+component Line inherits Rectangle {
+    height: 1px;
+    Rectangle {
+        x: 16px;
+        width: parent.width - 32px;
+        height: 1px;
+        background: S.line;
+    }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    // Fires on Enter and when the box loses focus, not on every key.
+    callback committed(string);
+    height: 30px;
+    border-radius: 8px;
+    background: #00000040;
+    border-width: 1px;
+    border-color: input.has-focus ? S.accent : S.line;
+    if root.text == "" && !input.has-focus: Text {
+        x: 10px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: S.muted.transparentize(0.3);
+        font-size: 12.5px;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        single-line: true;
+        text <=> root.text;
+        color: S.text;
+        font-size: 12.5px;
+        accepted => { root.committed(self.text); }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.committed(self.text);
+            }
+        }
+    }
+}
+
+component Seg inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback picked(int);
+    height: 30px;
+    border-radius: 8px;
+    background: #00000040;
+    property <length> cell: (self.width - 6px) / max(1, root.options.length);
+    Rectangle {
+        x: 3px + root.selected * root.cell;
+        y: 3px;
+        width: root.cell;
+        height: parent.height - 6px;
+        border-radius: 6px;
+        background: #ffffff1c;
+        animate x { duration: 200ms; easing: ease-out-quart; }
+    }
+    for o[i] in root.options: Rectangle {
+        x: 3px + i * root.cell;
+        width: root.cell;
+        Text {
+            text: o;
+            color: i == root.selected ? S.text : S.muted;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.selected = i;
+                root.picked(i);
+            }
+        }
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+    height: 30px;
+    border-radius: 8px;
+    background: root.primary ? (ta.has-hover ? S.accent.brighter(0.1) : S.accent) : (ta.has-hover ? #ffffff22 : #ffffff14);
+    Text {
+        text: root.text;
+        color: root.primary ? #101014 : S.text;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    border-radius: 8px;
+    background: root.active ? #ffffff14 : ta.has-hover ? #ffffff0a : transparent;
+    Icon {
+        x: 12px;
+        name: root.icon;
+        tint: root.active ? S.accent : S.muted;
+    }
+    Text {
+        x: 38px;
+        text: root.label;
+        color: root.active ? S.text : S.muted;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Orion settings";
+    default-font-family: "Segoe UI Variable Text";
+    preferred-width: 820px;
+    preferred-height: 580px;
+    min-width: 680px;
+    min-height: 460px;
+    background: S.bg;
+
+    in property <string> version;
+    in-out property <int> page;
+
+    // General
+    in-out property <bool> start-with-windows;
+    in-out property <string> name;
+    in-out property <bool> hide-taskbar;
+    in-out property <bool> reserve-top;
+    in-out property <bool> orion-start;
+    // Islands
+    in-out property <bool> peek-on-hover;
+    in-out property <bool> show-memory;
+    in-out property <bool> dnd;
+    // Appearance
+    in-out property <bool> wallpaper-colors;
+    // index into `accents`; -1: a colour set by hand in the file
+    in-out property <int> accent;
+    // Home panel
+    in-out property <bool> tiles;
+    in-out property <bool> show-media;
+    in-out property <bool> show-stash;
+    in-out property <bool> show-todo;
+    in-out property <bool> show-notifs;
+    in-out property <bool> show-cal;
+    in-out property <string> town;
+    in-out property <bool> fahrenheit;
+    in-out property <string> timer-presets;
+    in-out property <string> focus-presets;
+    // Search
+    in-out property <int> engine;
+    in-out property <[QuickLinkItem]> links;
+    // Games
+    in-out property <bool> game-mode;
+    in-out property <string> game-exes;
+
+    callback changed();
+    callback link-add(string, string, string);
+    callback link-remove(int);
+    callback open-config();
+    callback open-logs();
+
+    // keep in step with ACCENTS in settings.rs
+    property <[color]> accents: [#8ab4ff, #c4a1ff, #ff9ec7, #ff9f6e, #f5d76e, #7ee0a1, #6fd6e8];
+    property <[{icon: string, label: string}]> pages: [
+        { icon: "settings", label: "General" },
+        { icon: "grid", label: "Islands" },
+        { icon: "image", label: "Appearance" },
+        { icon: "calendar", label: "Home panel" },
+        { icon: "search", label: "Search" },
+        { icon: "run", label: "Games" },
+        { icon: "chip", label: "About" },
+    ];
+
+    // sidebar
+    Rectangle {
+        x: 0;
+        width: 200px;
+        background: S.side;
+        VerticalLayout {
+            padding: 14px;
+            padding-top: 18px;
+            spacing: 2px;
+            alignment: start;
+            Text {
+                text: "Orion";
+                color: S.text;
+                font-size: 18px;
+                font-weight: 800;
+            }
+            Text {
+                text: "Settings";
+                color: S.muted;
+                font-size: 12px;
+            }
+            Rectangle { height: 14px; }
+            for p[i] in root.pages: NavItem {
+                icon: p.icon;
+                label: p.label;
+                active: root.page == i;
+                clicked => {
+                    root.page = i;
+                    flick.content-y = 0;
+                }
+            }
+        }
+    }
+
+    flick := Flickable {
+        x: 200px;
+        width: root.width - 200px;
+        height: root.height;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width;
+            padding: 28px;
+            padding-top: 22px;
+            spacing: 18px;
+            alignment: start;
+
+            Text {
+                text: root.pages[root.page].label;
+                color: S.text;
+                font-size: 22px;
+                font-weight: 800;
+            }
+
+            // ---------------- General ----------------
+            if root.page == 0: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Start with Windows";
+                        help: "Open Orion when you sign in.";
+                        Toggle {
+                            on <=> root.start-with-windows;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Your name";
+                        help: "Used in the greeting. Empty: your Windows first name.";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.name;
+                            placeholder: "Windows name";
+                            committed => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    title: "TASKBAR";
+                    Row {
+                        title: "Replace the Windows taskbar";
+                        help: "Hide it while Orion runs. It comes back whenever Orion closes.";
+                        Toggle {
+                            on <=> root.hide-taskbar;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Keep windows below the bar";
+                        help: "Maximised windows start under the islands instead of behind them.";
+                        Toggle {
+                            on <=> root.reserve-top;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Orion Start";
+                        help: "The Windows key and the Start button open Orion's own Start. Off: the Windows Start menu.";
+                        Toggle {
+                            on <=> root.orion-start;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Islands ----------------
+            if root.page == 1: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Peek on hover";
+                        help: "Resting the pointer on the pill or an app shows a small peek. A click always opens the full card.";
+                        Toggle {
+                            on <=> root.peek-on-hover;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Memory island";
+                        help: "Show RAM use on the left of the bar.";
+                        Toggle {
+                            on <=> root.show-memory;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Do not disturb";
+                        help: "New notifications stay quiet instead of opening the pill.";
+                        Toggle {
+                            on <=> root.dnd;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Appearance ----------------
+            if root.page == 2: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Colours from the wallpaper";
+                        help: "Tint the islands with a dark shade of the wallpaper's main colour.";
+                        Toggle {
+                            on <=> root.wallpaper-colors;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Accent";
+                        help: root.wallpaper-colors ? "Used when the wallpaper gives no clear colour." : "Colour of the islands and highlights.";
+                        control-w: 7 * 26px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            alignment: end;
+                            for a[ai] in root.accents: Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                background: a;
+                                border-width: root.accent == ai ? 2px : 0;
+                                border-color: white;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.accent = ai;
+                                        root.changed();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Home panel ----------------
+            if root.page == 3: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Layout";
+                        help: "List: everything in one scrolling panel. Tiles: small tiles that each open their section.";
+                        control-w: 180px;
+                        Seg {
+                            width: 180px;
+                            options: ["List", "Tiles"];
+                            selected: root.tiles ? 1 : 0;
+                            picked(i) => {
+                                root.tiles = i == 1;
+                                root.changed();
+                            }
+                        }
+                    }
+                }
+                Group {
+                    title: "SECTIONS";
+                    Row {
+                        title: "Now playing";
+                        Toggle { on <=> root.show-media; toggled => { root.changed(); } }
+                    }
+                    Line { }
+                    Row {
+                        title: "Stash";
+                        Toggle { on <=> root.show-stash; toggled => { root.changed(); } }
+                    }
+                    Line { }
+                    Row {
+                        title: "To-do";
+                        Toggle { on <=> root.show-todo; toggled => { root.changed(); } }
+                    }
+                    Line { }
+                    Row {
+                        title: "Notifications";
+                        Toggle { on <=> root.show-notifs; toggled => { root.changed(); } }
+                    }
+                    Line { }
+                    Row {
+                        title: "Calendar";
+                        Toggle { on <=> root.show-cal; toggled => { root.changed(); } }
+                    }
+                }
+                Group {
+                    title: "WEATHER";
+                    Row {
+                        title: "Town";
+                        help: "Empty: no weather.";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.town;
+                            placeholder: "e.g. Paris";
+                            committed => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Units";
+                        control-w: 140px;
+                        Seg {
+                            width: 140px;
+                            options: ["°C", "°F"];
+                            selected: root.fahrenheit ? 1 : 0;
+                            picked(i) => {
+                                root.fahrenheit = i == 1;
+                                root.changed();
+                            }
+                        }
+                    }
+                }
+                Group {
+                    title: "PRESETS (MINUTES)";
+                    Row {
+                        title: "Timer";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.timer-presets;
+                            placeholder: "5, 10, 25, 45";
+                            committed => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Focus";
+                        control-w: 200px;
+                        Field {
+                            width: 200px;
+                            text <=> root.focus-presets;
+                            placeholder: "25, 50, 90";
+                            committed => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Search ----------------
+            if root.page == 4: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Web search";
+                        help: "Start offers a web search when you type.";
+                        control-w: 380px;
+                        Seg {
+                            width: 380px;
+                            options: ["Google", "DuckDuckGo", "Bing", "Brave"];
+                            selected <=> root.engine;
+                            picked => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    title: "QUICK LINKS";
+                    Rectangle {
+                      height: qh.preferred-height + 20px;
+                      qh := Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        text: "In Start, type a key, a space and your words to search that site. Example: yt lofi. {q} in the address is replaced by your words.";
+                        color: S.muted;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                      }
+                    }
+                    for l[i] in root.links: Rectangle {
+                        height: 40px;
+                        Line { y: 0; }
+                        Rectangle {
+                            x: 16px;
+                            y: 9px;
+                            width: 48px;
+                            height: 22px;
+                            border-radius: 6px;
+                            background: #ffffff14;
+                            Text { text: l.key; color: S.text; font-size: 12px; font-weight: 700; }
+                        }
+                        Text {
+                            x: 76px;
+                            width: 120px;
+                            text: l.name;
+                            color: S.text;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 200px;
+                            width: parent.width - 250px;
+                            text: l.url;
+                            color: S.muted;
+                            font-size: 11.5px;
+                            overflow: elide;
+                        }
+                        Rectangle {
+                            x: parent.width - 42px;
+                            y: 7px;
+                            width: 26px;
+                            height: 26px;
+                            border-radius: 6px;
+                            background: xta.has-hover ? #ff6b6b30 : transparent;
+                            Icon { name: "close"; tint: xta.has-hover ? #ff8a8a : S.muted; width: 12px; height: 12px; }
+                            xta := TouchArea { clicked => { root.link-remove(i); } }
+                        }
+                    }
+                    Rectangle {
+                        height: 50px;
+                        Line { y: 0; }
+                        k := Field { x: 16px; y: 10px; width: 52px; placeholder: "key"; }
+                        n := Field { x: 76px; y: 10px; width: 116px; placeholder: "Name"; }
+                        u := Field { x: 200px; y: 10px; width: parent.width - 284px; placeholder: "https://…?q={q}"; }
+                        Button {
+                            x: parent.width - 76px;
+                            y: 10px;
+                            width: 60px;
+                            text: "Add";
+                            primary: true;
+                            clicked => {
+                                if (k.text != "" && u.text != "") {
+                                    root.link-add(k.text, n.text, u.text);
+                                    k.text = "";
+                                    n.text = "";
+                                    u.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Games ----------------
+            if root.page == 5: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Game mode";
+                        help: "When a game is in front, Orion hides, stops its keyboard hook and touches nothing. Safe with Vanguard and other anti-cheats.";
+                        Toggle {
+                            on <=> root.game-mode;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Always treat as games";
+                        help: "Program names, separated by commas. Full-screen apps count anyway.";
+                        control-w: 300px;
+                        Field {
+                            width: 300px;
+                            text <=> root.game-exes;
+                            placeholder: "valorant-win64-shipping.exe";
+                            committed => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- About ----------------
+            if root.page == 6: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Orion " + root.version;
+                        help: "A taskbar for Windows 11.";
+                    }
+                    Line { }
+                    Row {
+                        title: "Settings file";
+                        help: "Everything here is stored in config.toml. Edits made by hand are picked up within a second.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Open file";
+                            clicked => { root.open-config(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Logs";
+                        help: "Useful when something goes wrong.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Open folder";
+                            clicked => { root.open-logs(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,7 @@ pub struct Config {
     pub appearance: AppearanceConfig,
     pub weather: WeatherConfig,
     pub panel: PanelConfig,
+    pub search: SearchConfig,
 }
 
 /// Bumped when a default changes in a way old files must pick up.
@@ -29,6 +30,9 @@ pub struct ShellConfig {
     /// The Start button opens Orion's own Start (search, pinned, recent).
     /// Off: it opens the Windows Start menu.
     pub orion_start: bool,
+    /// Resting the pointer on an island shows a small peek. Off: only a
+    /// click opens anything.
+    pub peek_on_hover: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -82,6 +86,84 @@ pub struct PanelConfig {
     pub timer_presets: Vec<u32>,
     /// Focus session presets in minutes.
     pub focus_presets: Vec<u32>,
+    /// "list" (one long scrolling list) or "tiles" (compact tiles that
+    /// open a section each).
+    pub layout: String,
+    pub show_media: bool,
+    pub show_stash: bool,
+    pub show_todo: bool,
+    pub show_notifs: bool,
+    pub show_calendar: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// Web search for Start: "google", "duckduckgo", "bing" or "brave".
+    pub engine: String,
+    /// Typing `key words` in Start searches that site, e.g. `yt lofi`.
+    pub quick_links: Vec<QuickLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct QuickLink {
+    pub key: String,
+    pub name: String,
+    /// `{q}` is replaced by the search words.
+    pub url: String,
+}
+
+impl QuickLink {
+    pub fn new(key: &str, name: &str, url: &str) -> Self {
+        Self { key: key.into(), name: name.into(), url: url.into() }
+    }
+}
+
+impl SearchConfig {
+    pub fn engine_url(&self) -> &'static str {
+        match self.engine.as_str() {
+            "duckduckgo" => "https://duckduckgo.com/?q={q}",
+            "bing" => "https://www.bing.com/search?q={q}",
+            "brave" => "https://search.brave.com/search?q={q}",
+            _ => "https://www.google.com/search?q={q}",
+        }
+    }
+    pub fn engine_name(&self) -> &'static str {
+        match self.engine.as_str() {
+            "duckduckgo" => "DuckDuckGo",
+            "bing" => "Bing",
+            "brave" => "Brave",
+            _ => "Google",
+        }
+    }
+}
+
+/// Percent-encode search words for a URL query.
+pub fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self {
+            engine: "google".into(),
+            quick_links: vec![
+                QuickLink::new("yt", "YouTube", "https://www.youtube.com/results?search_query={q}"),
+                QuickLink::new("wiki", "Wikipedia", "https://en.wikipedia.org/w/index.php?search={q}"),
+                QuickLink::new("maps", "Google Maps", "https://www.google.com/maps/search/{q}"),
+                QuickLink::new("gh", "GitHub", "https://github.com/search?q={q}"),
+            ],
+        }
+    }
 }
 
 impl Default for Config {
@@ -94,12 +176,13 @@ impl Default for Config {
             appearance: AppearanceConfig::default(),
             weather: WeatherConfig::default(),
             panel: PanelConfig::default(),
+            search: SearchConfig::default(),
         }
     }
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, peek_on_hover: true }
     }
 }
 impl Default for AppsConfig {
@@ -132,7 +215,17 @@ impl Default for WeatherConfig {
 }
 impl Default for PanelConfig {
     fn default() -> Self {
-        Self { do_not_disturb: false, timer_presets: vec![5, 10, 25, 45], focus_presets: vec![25, 50, 90] }
+        Self {
+            do_not_disturb: false,
+            timer_presets: vec![5, 10, 25, 45],
+            focus_presets: vec![25, 50, 90],
+            layout: "list".into(),
+            show_media: true,
+            show_stash: true,
+            show_todo: true,
+            show_notifs: true,
+            show_calendar: true,
+        }
     }
 }
 
@@ -229,6 +322,20 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_file_gets_new_defaults() {
+        let c = Config::parse("version = 3\n[shell]\nreserve_top = false\n").unwrap();
+        assert!(!c.shell.reserve_top);
+        assert!(c.shell.peek_on_hover);
+        assert_eq!(c.panel.layout, "list");
+        assert_eq!(c.search.quick_links.len(), 4);
+    }
+
+    #[test]
+    fn encodes_search_words() {
+        assert_eq!(url_encode("lo fi & café"), "lo+fi+%26+caf%C3%A9");
+    }
 
     #[test]
     fn defaults_round_trip() {
