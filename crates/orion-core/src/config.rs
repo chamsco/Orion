@@ -40,6 +40,8 @@ pub struct ShellConfig {
     pub orion_start: bool,
     /// Alt+Tab opens Orion's window switcher (off in game mode).
     pub alt_tab: bool,
+    /// Look for new versions on GitHub and download them in the background.
+    pub auto_update: bool,
     /// Resting the pointer on an island shows a small peek. Off: only a
     /// click opens anything.
     pub peek_on_hover: bool,
@@ -85,6 +87,15 @@ pub struct AppearanceConfig {
     pub show_wallpaper: bool,
     /// Pictures you added to the wallpaper picker.
     pub wallpapers: Vec<String>,
+    /// Clock hours: "auto" (as Windows shows them), "12" or "24".
+    pub clock_hours: String,
+    pub clock_seconds: bool,
+    /// Space between the islands: "tight", "normal" or "roomy".
+    pub spacing: String,
+    /// Islands bud off the pill when Orion starts.
+    pub startup_animation: bool,
+    /// How soon a peek opens under the pointer: "quick", "normal", "relaxed".
+    pub peek_speed: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -113,6 +124,10 @@ pub struct PanelConfig {
     pub show_todo: bool,
     pub show_notifs: bool,
     pub show_calendar: bool,
+    /// Tell me in the pill when a screenshot or download lands in the Stash.
+    pub stash_alerts: bool,
+    /// Seconds a notification stays in the pill.
+    pub alert_seconds: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -202,7 +217,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, peek_on_hover: true, tray_icons: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, auto_update: true, peek_on_hover: true, tray_icons: true }
     }
 }
 impl Default for AppsConfig {
@@ -232,6 +247,11 @@ impl Default for AppearanceConfig {
             show_memory: true,
             show_wallpaper: true,
             wallpapers: Vec::new(),
+            clock_hours: "auto".into(),
+            clock_seconds: false,
+            spacing: "normal".into(),
+            startup_animation: true,
+            peek_speed: "normal".into(),
         }
     }
 }
@@ -252,6 +272,8 @@ impl Default for PanelConfig {
             show_todo: true,
             show_notifs: true,
             show_calendar: true,
+            stash_alerts: true,
+            alert_seconds: 5,
         }
     }
 }

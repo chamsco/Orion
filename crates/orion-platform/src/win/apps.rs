@@ -134,7 +134,12 @@ pub fn show_for_look(h: RawHwnd) -> Shown {
             }
             let _ = ShowWindow(hw, SW_SHOWNOACTIVATE);
         }
-        let _ = SetWindowPos(hw, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // HWND_TOP alone is ignored for another program's window while it is
+        // not in front; a round trip through the topmost band is not.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hw, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hw, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hw, Some(HWND_TOP), 0, 0, 0, 0, flags);
         Shown { h, placement, above }
     }
 }

@@ -7,16 +7,21 @@ use super::*;
 const ACCENTS: [&str; 7] = ["#8ab4ff", "#c4a1ff", "#ff9ec7", "#ff9f6e", "#f5d76e", "#7ee0a1", "#6fd6e8"];
 const APPS_MAX: [u32; 5] = [6, 8, 10, 14, 0];
 /// Words that find each page, in page order (General, Islands, Appearance,
-/// Home panel, Search, Games, About).
-const PAGE_WORDS: [&str; 7] = [
+/// Home panel, Search, Games, About, Notifications, Privacy, Shortcuts).
+const PAGE_NAMES: [&str; 10] = ["general", "islands", "appearance", "home panel", "search", "games", "about", "notifications", "privacy", "shortcuts"];
+const PAGE_WORDS: [&str; 10] = [
     "general start windows sign in name greeting taskbar hide replace reserve maximised orion start key alt tab switcher",
-    "islands peek hover background tray icons memory ram wallpaper pill apps shown recent do not disturb dnd",
-    "appearance colours colors wallpaper accent theme tint",
+    "islands peek hover background tray icons memory ram wallpaper pill apps shown recent quick slow delay",
+    "appearance colours colors wallpaper accent theme tint clock hours 12 24 seconds time spacing gap space animation start-up startup",
     "home panel layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
     "search web google duckduckgo bing brave quick links",
     "games game mode anti-cheat vanguard valorant full-screen",
-    "about version settings file config logs",
+    "about version update updates upgrade new check restart settings file config logs",
+    "notifications do not disturb dnd quiet alerts screenshot download how long seconds",
+    "privacy online data weather calendar ical updates github search stash clear",
+    "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
 ];
+const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
 const ENGINES: [&str; 4] = ["google", "duckduckgo", "bing", "brave"];
 
 thread_local! {
@@ -79,6 +84,15 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_reserve_top(cfg.shell.reserve_top);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
+    ui.set_auto_update(cfg.shell.auto_update);
+    let a = &cfg.appearance;
+    ui.set_clock_hours(match a.clock_hours.as_str() { "12" => 1, "24" => 2, _ => 0 });
+    ui.set_clock_seconds(a.clock_seconds);
+    ui.set_spacing(match a.spacing.as_str() { "tight" => 0, "roomy" => 2, _ => 1 });
+    ui.set_startup_animation(a.startup_animation);
+    ui.set_peek_speed(match a.peek_speed.as_str() { "quick" => 0, "relaxed" => 2, _ => 1 });
+    ui.set_stash_alerts(cfg.panel.stash_alerts);
+    ui.set_alert_secs(ALERT_SECS.iter().position(|&x| x == cfg.panel.alert_seconds).unwrap_or(1) as i32);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
     ui.set_tray_icons(cfg.shell.tray_icons);
     ui.set_show_memory(cfg.appearance.show_memory);
@@ -112,6 +126,14 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.reserve_top = ui.get_reserve_top();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
+    c.shell.auto_update = ui.get_auto_update();
+    c.appearance.clock_hours = ["auto", "12", "24"][ui.get_clock_hours().clamp(0, 2) as usize].into();
+    c.appearance.clock_seconds = ui.get_clock_seconds();
+    c.appearance.spacing = ["tight", "normal", "roomy"][ui.get_spacing().clamp(0, 2) as usize].into();
+    c.appearance.startup_animation = ui.get_startup_animation();
+    c.appearance.peek_speed = ["quick", "normal", "relaxed"][ui.get_peek_speed().clamp(0, 2) as usize].into();
+    c.panel.stash_alerts = ui.get_stash_alerts();
+    c.panel.alert_seconds = ALERT_SECS[ui.get_alert_secs().clamp(0, 3) as usize];
     c.shell.peek_on_hover = ui.get_peek_on_hover();
     c.shell.tray_icons = ui.get_tray_icons();
     c.appearance.show_memory = ui.get_show_memory();
@@ -236,6 +258,20 @@ pub(super) fn open(app: &mut App, page: i32) {
                 }
             });
         });
+        let w = me.clone();
+        ui.on_update_check(move || {
+            with_app(&w, |app| {
+                let _ = app.upd_tx.send(());
+            });
+        });
+        let w = me.clone();
+        ui.on_stash_clear(move || {
+            with_app(&w, |app| app.stash.send(stash::Command::Clear));
+        });
+        let w = me.clone();
+        ui.on_update_restart(move || {
+            with_app(&w, |app| restart_into_update(app));
+        });
         ui.on_open_config(|| {
             user::open("notepad.exe", Some(&format!("\"{}\"", config::config_path().display())));
         });
@@ -248,7 +284,7 @@ pub(super) fn open(app: &mut App, page: i32) {
                 let w = m.borrow().clone();
                 with_app(&w, |app| {
                     let Some(s) = app.settings.as_ref() else { return };
-                    let hits: Vec<bool> = PAGE_WORDS.iter().zip(["general", "islands", "appearance", "home panel", "search", "games", "about"]).map(|(w, n)| q.is_empty() || w.contains(&q) || n.contains(&q)).collect();
+                    let hits: Vec<bool> = PAGE_WORDS.iter().zip(PAGE_NAMES).map(|(w, n)| q.is_empty() || w.contains(&q) || n.contains(&q)).collect();
                     if !q.is_empty() {
                         if let Some(i) = hits.iter().position(|&h| h) {
                             s.set_page(i as i32);
@@ -271,6 +307,12 @@ pub(super) fn open(app: &mut App, page: i32) {
     }
     let Some(ui) = app.settings.as_ref() else { return };
     fill(ui, &app.cfg);
+    {
+        let u = app.upd.lock().unwrap();
+        ui.set_update_status(u.status.clone().into());
+        ui.set_update_ready(u.ready.is_some());
+        ui.set_update_busy(u.busy);
+    }
     theme(ui, app);
     if page >= 0 {
         ui.set_page(page);

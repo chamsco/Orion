@@ -62,6 +62,12 @@ fn main() {
                 log("orion exited cleanly; guard done");
                 return;
             }
+            // Orion installed an update and wants to be started again.
+            Ok(s) if s.code() == Some(75) => {
+                log("orion restarting after an update");
+                std::thread::sleep(Duration::from_millis(300));
+                continue;
+            }
             Ok(s) => log(&format!("orion crashed: {s}")),
             Err(e) => {
                 log(&format!("cannot start orion: {e}"));

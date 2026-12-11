@@ -241,13 +241,20 @@ export component SettingsWindow inherits Window {
     in property <string> user-initial: "C";
     in property <string> greeting: "Good evening";
     // for "Find a setting": which pages match, in page order
-    in property <[bool]> page-match: [true, true, true, true, true, true, true];
+    in property <[bool]> page-match: [true, true, true, true, true, true, true, true, true, true];
     property <bool> finding: find-input.text != "";
     callback find(string);
     callback closed();
 
     in property <string> version;
     in-out property <int> page;
+    // Updates
+    in-out property <bool> auto-update;
+    in property <string> update-status;
+    in property <bool> update-ready;
+    in property <bool> update-busy;
+    callback update-check();
+    callback update-restart();
 
     // General
     in-out property <bool> start-with-windows;
@@ -266,6 +273,19 @@ export component SettingsWindow inherits Window {
     in-out property <bool> show-wallpaper;
     // Appearance
     in-out property <bool> wallpaper-colors;
+    // 0 automatic, 1 12 hours, 2 24 hours
+    in-out property <int> clock-hours;
+    in-out property <bool> clock-seconds;
+    // 0 tight, 1 normal, 2 roomy
+    in-out property <int> spacing: 1;
+    in-out property <bool> startup-animation;
+    // 0 quick, 1 normal, 2 relaxed
+    in-out property <int> peek-speed: 1;
+    // Notifications
+    in-out property <bool> stash-alerts;
+    // index into ["3 s", "5 s", "8 s", "12 s"]
+    in-out property <int> alert-secs: 1;
+    callback stash-clear();
     // index into `accents`; -1: a colour set by hand in the file
     in-out property <int> accent;
     // Home panel
@@ -305,15 +325,18 @@ export component SettingsWindow inherits Window {
         { icon: "calendar", label: "Home panel", sub: "What the pill shows when it opens." },
         { icon: "search", label: "Search", sub: "Web search and quick links in Start." },
         { icon: "run", label: "Games", sub: "Staying out of the way while you play." },
-        { icon: "chip", label: "About", sub: "Version, settings file and logs." },
+        { icon: "chip", label: "About", sub: "Version, updates, settings file and logs." },
+        { icon: "bell", label: "Notifications", sub: "What shows up in the pill, and for how long." },
+        { icon: "lock", label: "Privacy", sub: "Only these go online, and this is what each sends." },
+        { icon: "pointer", label: "Shortcuts", sub: "Every key and gesture in one place." },
     ];
     // sidebar order, with a gap before each new group
     property <[{i: int, gap: bool}]> order: [
         { i: 0, gap: false }, { i: 2, gap: false }, { i: 1, gap: false }, { i: 3, gap: false },
-        { i: 4, gap: true }, { i: 5, gap: false },
-        { i: 6, gap: true },
+        { i: 4, gap: true }, { i: 7, gap: false }, { i: 9, gap: false },
+        { i: 5, gap: true }, { i: 8, gap: false }, { i: 6, gap: false },
     ];
-    property <length> card-y: 14px;
+    property <length> card-y: 0px;
 
     init => { root.shown = true; }
 
@@ -358,7 +381,7 @@ export component SettingsWindow inherits Window {
             + " Q " + self.r0 + " " + self.py + " " + self.r0 + " " + self.mid
             + " Q " + self.r0 + " 0 " + (self.r0 + self.fx) + " 0 Z";
         fill: SetTheme.bottom;
-        opacity: card.height > 30px ? 1 : 0;
+        visible: false;
     }
 
     card := Rectangle {
@@ -644,11 +667,14 @@ export component SettingsWindow inherits Window {
                     }
                     Line { }
                     Row {
-                        title: "Do not disturb";
-                        help: "New notifications stay quiet instead of opening the pill.";
-                        Toggle {
-                            on <=> root.dnd;
-                            toggled => { root.changed(); }
+                        title: "How soon peeks open";
+                        help: "How long the pointer rests on an island before its peek appears.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Quick", "Normal", "Relaxed"];
+                            selected <=> root.peek-speed;
+                            picked => { root.changed(); }
                         }
                     }
                 }
@@ -690,6 +716,49 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                Group {
+                    Row {
+                        title: "Clock hours";
+                        help: "Automatic follows Windows.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Automatic", "12 hours", "24 hours"];
+                            selected <=> root.clock-hours;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Seconds";
+                        help: "Show seconds in the clock.";
+                        Toggle {
+                            on <=> root.clock-seconds;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                }
+                Group {
+                    Row {
+                        title: "Space between islands";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["Tight", "Normal", "Roomy"];
+                            selected <=> root.spacing;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Start-up animation";
+                        help: "The islands bud off the pill like drops when Orion starts.";
+                        Toggle {
+                            on <=> root.startup-animation;
+                            toggled => { root.changed(); }
                         }
                     }
                 }
@@ -977,7 +1046,24 @@ export component SettingsWindow inherits Window {
                 Group {
                     Row {
                         title: "Orion " + root.version;
-                        help: "A taskbar for Windows 11.";
+                        help: root.update-status != "" ? root.update-status : "A taskbar for Windows 11.";
+                        control-w: 150px;
+                        Button {
+                            width: 150px;
+                            text: root.update-ready ? "Restart to update" : root.update-busy ? "Checking…" : "Check for updates";
+                            clicked => {
+                                if root.update-ready { root.update-restart(); } else if !root.update-busy { root.update-check(); }
+                            }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Update automatically";
+                        help: "Looks for a new version every few hours and downloads it in the background. It is installed when Orion restarts.";
+                        Toggle {
+                            on <=> root.auto-update;
+                            toggled => { root.changed(); }
+                        }
                     }
                     Line { }
                     Row {
@@ -1001,6 +1087,101 @@ export component SettingsWindow inherits Window {
                             clicked => { root.open-logs(); }
                         }
                     }
+                }
+            }
+
+            // ---------------- Notifications ----------------
+            if root.page == 7: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Do not disturb";
+                        help: "New notifications stay quiet instead of opening the pill.";
+                        Toggle {
+                            on <=> root.dnd;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Screenshots and downloads";
+                        help: "The pill says so when one lands in the Stash.";
+                        Toggle {
+                            on <=> root.stash-alerts;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "How long they stay";
+                        help: "Seconds a notification stays in the pill.";
+                        control-w: 240px;
+                        Seg {
+                            width: 240px;
+                            options: ["3 s", "5 s", "8 s", "12 s"];
+                            selected <=> root.alert-secs;
+                            picked => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Privacy ----------------
+            if root.page == 8: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Weather";
+                        help: "Open-Meteo gets the town you typed.";
+                    }
+                    Line { }
+                    Row {
+                        title: "Calendars";
+                        help: "Your iCal links are read from their own servers. They are never written to the logs.";
+                    }
+                    Line { }
+                    Row {
+                        title: "Updates";
+                        help: "GitHub is asked for Orion's latest version. Nothing about you is sent.";
+                    }
+                    Line { }
+                    Row {
+                        title: "Web search";
+                        help: "Your words go to the search engine you chose, only when you press Enter.";
+                    }
+                }
+                Group {
+                    Row {
+                        title: "The Stash";
+                        help: "What you copied, screenshots and downloads. Kept on this PC only.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Clear";
+                            clicked => { root.stash-clear(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Shortcuts ----------------
+            if root.page == 9: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row { title: "Windows key"; help: "Opens Orion's Start, when it is on in General. Combinations such as Win+E still work."; }
+                    Line { }
+                    Row { title: "Alt+Tab"; help: "Your windows under the pill. Tab or the arrows move, letting go of Alt switches."; }
+                    Line { }
+                    Row { title: "Esc"; help: "Closes whatever is open."; }
+                }
+                Group {
+                    Row { title: "Rest the pointer"; help: "On an island or an app: a small peek. It closes when you move away."; }
+                    Line { }
+                    Row { title: "Click"; help: "Opens the full card, or the app."; }
+                    Line { }
+                    Row { title: "Right-click"; help: "More for anything: the pill, an app, an island, a Stash item."; }
+                    Line { }
+                    Row { title: "Drag on the volume bar"; help: "Rest on the date and time, then slide."; }
                 }
             }
         }

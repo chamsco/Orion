@@ -52,19 +52,28 @@ component SectionHead inherits Rectangle {
     height: 24px;
     if root.opens: Rectangle {
         x: 0;
-        width: t.preferred-width + 30px + nt.preferred-width;
+        width: t.preferred-width + 40px + nt.preferred-width;
         border-radius: 8px;
         background: hta.has-hover ? #ffffff10 : transparent;
-        Icon {
-            x: parent.width - 18px;
-            y: (parent.height - 12px) / 2;
-            width: 12px;
-            height: 12px;
-            name: "chev-right";
-            tint: root.pal.muted;
-            stroke-w: 1.8px;
+        // a round "open" button, always there, so the way in is obvious
+        Rectangle {
+            x: parent.width - 24px;
+            y: (parent.height - 20px) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: hta.has-hover ? root.pal.accent-soft : #ffffff16;
+            Icon {
+                x: 4px;
+                y: 4px;
+                width: 12px;
+                height: 12px;
+                name: "chev-right";
+                tint: root.pal.text;
+                stroke-w: 1.9px;
+            }
         }
-        hta := TouchArea { clicked => { root.open(); } }
+        hta := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
     }
     Text {
         x: 4px;
@@ -687,179 +696,6 @@ export component HomePanel inherits Rectangle {
                     }
                 }
             }
-            // ---- background: the apps' tray icons ----
-            if root.view == 0 && root.tray.length > 0: bgc := Card {
-                property <int> per-row: max(1, floor((self.width - 16px) / 34px));
-                property <int> hot: -1;
-                base: root.pal.card;
-                height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
-                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }
-                Text { x: 30px; y: 9px; text: "Background"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
-                if bgc.hot >= 0: Text {
-                    x: 110px;
-                    y: 9px;
-                    width: parent.width - 122px;
-                    horizontal-alignment: TextHorizontalAlignment.right;
-                    text: root.tray[bgc.hot].tip;
-                    color: root.pal.text;
-                    font-size: 11.5px;
-                    font-weight: 650;
-                    overflow: elide;
-                }
-                for t[i] in root.tray: Rectangle {
-                    x: 8px + mod(i, bgc.per-row) * 34px;
-                    y: 32px + floor(i / bgc.per-row) * 34px;
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 9px;
-                    background: tta.has-hover ? #ffffff1a : transparent;
-                    animate background { duration: 100ms; }
-                    if t.has-icon: Image {
-                        width: 18px;
-                        height: 18px;
-                        source: t.icon;
-                        image-fit: contain;
-                    }
-                    if !t.has-icon: Rectangle {
-                        width: 16px;
-                        height: 16px;
-                        border-radius: 4px;
-                        background: root.pal.accent-soft;
-                    }
-                    tta := TouchArea {
-                        changed has-hover => {
-                            if (self.has-hover) {
-                                bgc.hot = i;
-                            } else if (bgc.hot == i) {
-                                bgc.hot = -1;
-                            }
-                        }
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                                root.tray-click(i, "right", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                            }
-                        }
-                        clicked => {
-                            root.tray-click(i, "left", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                        double-clicked => {
-                            root.tray-click(i, "double", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                    }
-                }
-            }
-
-            if root.view != 0: HorizontalLayout {
-                height: 26px;
-                alignment: start;
-                Rectangle {
-                    width: back-row.preferred-width;
-                    border-radius: 8px;
-                    background: back-ta.has-hover ? #ffffff12 : transparent;
-                    back-row := HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 8px;
-                        spacing: 6px;
-                        Rectangle {
-                            width: 16px;
-                            Icon { y: (parent.height - 16px) / 2; name: "back"; tint: root.pal.text; stroke-w: 1.8px; }
-                        }
-                        Text {
-                            text: root.view == 1 ? "Timer" : root.view == 2 ? "Focus" : root.view == 3 ? "Stash" : root.view == 4 ? "To-do" : root.view == 5 ? "Notifications" : "Calendar";
-                            color: root.pal.text;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                    }
-                    back-ta := TouchArea { clicked => { root.view = 0; } }
-                }
-            }
-            if root.view == 1 && !root.timer-active: HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                for m in root.timer-presets: Chip {
-                    text: m + " min";
-                    fg: root.pal.text;
-                    clicked => { root.start-timer(m); root.view = 0; }
-                }
-            }
-            if root.view == 1 && root.timer-active: HorizontalLayout {
-                height: 44px;
-                spacing: 12px;
-                padding-left: 4px;
-                Text {
-                    text: root.timer-text;
-                    color: root.orange;
-                    font-size: 22px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    Rectangle {
-                        y: (parent.height - 4px) / 2;
-                        height: 4px;
-                        border-radius: 2px;
-                        background: #ffffff1c;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * (1 - clamp(root.timer-frac, 0, 1));
-                            height: parent.height;
-                            border-radius: 2px;
-                            background: root.orange;
-                        }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Chip {
-                        text: "Stop";
-                        fg: root.pal.text;
-                        clicked => { root.stop-timer(); }
-                    }
-                }
-            }
-            if root.view == 2 && !root.focus-active: VerticalLayout {
-                spacing: 8px;
-                Text {
-                    text: "Notifications wait until the session ends.";
-                    color: root.pal.muted;
-                    font-size: 12px;
-                    font-weight: 600;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    for m in root.focus-presets: Chip {
-                        text: m + " min";
-                        fg: root.pal.text;
-                        clicked => { root.start-focus(m); root.view = 0; }
-                    }
-                }
-            }
-            if root.view == 2 && root.focus-active: HorizontalLayout {
-                height: 40px;
-                spacing: 12px;
-                padding-left: 4px;
-                Text {
-                    text: "Focusing until " + root.focus-until;
-                    color: root.pal.text;
-                    font-size: 14px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Chip {
-                        text: "End";
-                        fg: root.pal.text;
-                        clicked => { root.end-focus(); }
-                    }
-                }
-            }
-
             // ---- tiles (tiles layout, main view) ----
             if root.tiles && root.view == 0 && root.show-stash: Card {
                 height: 56px;
@@ -1410,6 +1246,179 @@ export component HomePanel inherits Rectangle {
                     text: "  Nothing in the next 7 days.";
                     color: root.pal.muted;
                     font-size: 12px;
+                }
+            }
+
+            // ---- background: the apps' tray icons ----
+            if root.view == 0 && root.tray.length > 0: bgc := Card {
+                property <int> per-row: max(1, floor((self.width - 16px) / 34px));
+                property <int> hot: -1;
+                base: root.pal.card;
+                height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
+                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }
+                Text { x: 30px; y: 9px; text: "Background"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                if bgc.hot >= 0: Text {
+                    x: 110px;
+                    y: 9px;
+                    width: parent.width - 122px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    text: root.tray[bgc.hot].tip;
+                    color: root.pal.text;
+                    font-size: 11.5px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+                for t[i] in root.tray: Rectangle {
+                    x: 8px + mod(i, bgc.per-row) * 34px;
+                    y: 32px + floor(i / bgc.per-row) * 34px;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: tta.has-hover ? #ffffff1a : transparent;
+                    animate background { duration: 100ms; }
+                    if t.has-icon: Image {
+                        width: 18px;
+                        height: 18px;
+                        source: t.icon;
+                        image-fit: contain;
+                    }
+                    if !t.has-icon: Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 4px;
+                        background: root.pal.accent-soft;
+                    }
+                    tta := TouchArea {
+                        changed has-hover => {
+                            if (self.has-hover) {
+                                bgc.hot = i;
+                            } else if (bgc.hot == i) {
+                                bgc.hot = -1;
+                            }
+                        }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                                root.tray-click(i, "right", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        clicked => {
+                            root.tray-click(i, "left", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                        double-clicked => {
+                            root.tray-click(i, "double", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+            }
+
+            if root.view != 0: HorizontalLayout {
+                height: 26px;
+                alignment: start;
+                Rectangle {
+                    width: back-row.preferred-width;
+                    border-radius: 8px;
+                    background: back-ta.has-hover ? #ffffff12 : transparent;
+                    back-row := HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 16px;
+                            Icon { y: (parent.height - 16px) / 2; name: "back"; tint: root.pal.text; stroke-w: 1.8px; }
+                        }
+                        Text {
+                            text: root.view == 1 ? "Timer" : root.view == 2 ? "Focus" : root.view == 3 ? "Stash" : root.view == 4 ? "To-do" : root.view == 5 ? "Notifications" : "Calendar";
+                            color: root.pal.text;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    back-ta := TouchArea { clicked => { root.view = 0; } }
+                }
+            }
+            if root.view == 1 && !root.timer-active: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m in root.timer-presets: Chip {
+                    text: m + " min";
+                    fg: root.pal.text;
+                    clicked => { root.start-timer(m); root.view = 0; }
+                }
+            }
+            if root.view == 1 && root.timer-active: HorizontalLayout {
+                height: 44px;
+                spacing: 12px;
+                padding-left: 4px;
+                Text {
+                    text: root.timer-text;
+                    color: root.orange;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        y: (parent.height - 4px) / 2;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #ffffff1c;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (1 - clamp(root.timer-frac, 0, 1));
+                            height: parent.height;
+                            border-radius: 2px;
+                            background: root.orange;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: "Stop";
+                        fg: root.pal.text;
+                        clicked => { root.stop-timer(); }
+                    }
+                }
+            }
+            if root.view == 2 && !root.focus-active: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Notifications wait until the session ends.";
+                    color: root.pal.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for m in root.focus-presets: Chip {
+                        text: m + " min";
+                        fg: root.pal.text;
+                        clicked => { root.start-focus(m); root.view = 0; }
+                    }
+                }
+            }
+            if root.view == 2 && root.focus-active: HorizontalLayout {
+                height: 40px;
+                spacing: 12px;
+                padding-left: 4px;
+                Text {
+                    text: "Focusing until " + root.focus-until;
+                    color: root.pal.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: "End";
+                        fg: root.pal.text;
+                        clicked => { root.end-focus(); }
+                    }
                 }
             }
         }

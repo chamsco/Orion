@@ -214,7 +214,7 @@ fn main() {
 
     // start-up: the islands bubble out of the pill
     snap("boot-0");
-    for ms in [380, 120, 120, 150, 250] {
+    for ms in [360, 80, 80, 80, 80, 80, 80, 80, 80, 80, 100, 120, 160, 300] {
         advance(ms);
         let n = format!("boot-{}", t.get().as_millis());
         snap(&n);
@@ -545,6 +545,15 @@ fn main() {
     advance(1200);
     snap("mem-closed");
 
+    // date/time island: quick buttons + volume on hover
+    let st = ui.get_hit_rects().row_data(1).unwrap();
+    move_to(at(st.x + st.w / 2.0, 20.0));
+    advance(300);
+    advance(500);
+    snap("status-peek");
+    leave();
+    advance(900);
+
     // memory island menu
     let m = ui.get_hit_rects().row_data(0).unwrap();
     click(at(m.x + 30.0, 20.0), PointerEventButton::Right);
@@ -735,7 +744,12 @@ fn render_settings(
     ])));
     ui.show().unwrap();
     let buf = RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]);
-    for page in 0..7 {
+    ui.set_update_status("Orion 0.7.2 is ready".into());
+    ui.set_update_ready(true);
+    ui.set_auto_update(true);
+    ui.set_startup_animation(true);
+    ui.set_stash_alerts(true);
+    for page in 0..10 {
         ui.set_page(page);
         for _ in 0..4 {
             t.set(t.get() + Duration::from_millis(300));

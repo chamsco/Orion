@@ -18,6 +18,7 @@ pub mod sysinfo;
 pub mod taskbar;
 pub mod thumbs;
 pub mod tray;
+pub mod update;
 pub mod user;
 pub mod wallpaper;
 pub mod weather;

@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, procmem, tray};
+use orion_platform::win::{calendar, procmem, tray, update};
 use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -31,7 +31,10 @@ slint::include_modules!();
 mod settings;
 
 const WALLPAPER_EVERY: Duration = Duration::from_secs(60);
-const PEEK_FOR: Duration = Duration::from_secs(5);
+/// How long a notification stays in the pill.
+fn alert_for(cfg: &Config) -> Duration {
+    Duration::from_secs(cfg.panel.alert_seconds.clamp(2, 30) as u64)
+}
 const MENU_W: f32 = 252.0;
 
 struct Entry {
@@ -217,6 +220,12 @@ struct App {
     procmem_rev: u64,
     calendar: calendar::Handle,
     tray_rev: u64,
+    upd: Arc<Mutex<UpdState>>,
+    upd_tx: std::sync::mpsc::Sender<()>,
+    upd_auto: Arc<std::sync::atomic::AtomicBool>,
+    upd_seen: UpdState,
+    stash_seen: u64,
+    stash_primed: bool,
     my_events: Vec<MyEvent>,
     my_rev: u64,
     wp_lib: Arc<Mutex<WpLib>>,
@@ -311,8 +320,85 @@ fn rgba_image(w: u32, h: u32, rgba: &[u8]) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, w, h))
 }
 
+/// Set when the user asked to restart into a downloaded update.
+static RESTARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the updater thread knows, for the bar and the settings.
+#[derive(Default, Clone, PartialEq)]
+struct UpdState {
+    status: String,
+    ready: Option<String>,
+    busy: bool,
+}
+
+/// Checks GitHub at start-up (after 20 s) and every 6 hours while automatic
+/// updates are on; a message on the channel checks at once.
+fn spawn_updater(auto: Arc<std::sync::atomic::AtomicBool>) -> (Arc<Mutex<UpdState>>, std::sync::mpsc::Sender<()>) {
+    use std::sync::atomic::Ordering;
+    const ME: &str = env!("CARGO_PKG_VERSION");
+    let ready = update::pending().filter(|v| update::newer(v, ME));
+    let st = Arc::new(Mutex::new(UpdState {
+        status: if let Some(v) = &ready { format!("Orion {v} is ready") } else { String::new() },
+        ready,
+        busy: false,
+    }));
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let s = st.clone();
+    let _ = std::thread::Builder::new().name("orion-update".into()).spawn(move || {
+        let mut wait = Duration::from_secs(20);
+        loop {
+            let manual = match rx.recv_timeout(wait) {
+                Ok(()) => true,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                Err(_) => return,
+            };
+            wait = Duration::from_secs(6 * 3600);
+            if !manual && !auto.load(Ordering::SeqCst) {
+                continue;
+            }
+            if s.lock().unwrap().ready.is_some() {
+                continue;
+            }
+            let set = |t: String, busy: bool| {
+                let mut g = s.lock().unwrap();
+                g.status = t;
+                g.busy = busy;
+            };
+            set("Checking…".into(), true);
+            match update::latest() {
+                None => set("Couldn't reach GitHub".into(), false),
+                Some(r) if update::newer(&r.version, ME) => {
+                    set(format!("Downloading Orion {}…", r.version), true);
+                    if update::download(&r) {
+                        let mut g = s.lock().unwrap();
+                        g.status = format!("Orion {} is ready", r.version);
+                        g.ready = Some(r.version.clone());
+                        g.busy = false;
+                        tracing::info!("update {} downloaded", r.version);
+                    } else {
+                        set("The download failed; trying again later".into(), false);
+                    }
+                }
+                Some(_) => set(format!("Up to date ({ME})"), false),
+            }
+        }
+    });
+    (st, tx)
+}
+
+/// Install the downloaded update and restart into it.
+fn restart_into_update(app: &mut App) {
+    if update::install() {
+        RESTARTING.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = slint::quit_event_loop();
+    } else {
+        app.alert = Some(Alert { kind: 1, title: "The update could not be installed".into(), body: "Orion keeps running as it is.".into(), image: None, until: Instant::now() + alert_for(&app.cfg) });
+    }
+}
+
 pub fn run() {
     let _log_guard = init_logging();
+    update::cleanup();
     if std::env::args().any(|a| a == "--restore") {
         taskbar::restore();
         return;
@@ -376,6 +462,8 @@ pub fn run() {
         });
     }
     let cal_handle = calendar::spawn(&cfg.calendar.links);
+    let upd_auto = Arc::new(std::sync::atomic::AtomicBool::new(cfg.shell.auto_update));
+    let (upd_state, upd_tx) = spawn_updater(upd_auto.clone());
     let app: Shared = Rc::new(RefCell::new(App {
         cfg_mtime: mtime(&path),
         cfg,
@@ -428,6 +516,12 @@ pub fn run() {
         procmem_rev: 0,
         calendar: cal_handle,
         tray_rev: u64::MAX,
+        upd: upd_state,
+        upd_tx,
+        upd_auto,
+        upd_seen: UpdState::default(),
+        stash_seen: 0,
+        stash_primed: false,
         my_events: load_events(),
         my_rev: 0,
         wp_lib: Arc::default(),
@@ -493,6 +587,14 @@ pub fn run() {
     winkey::uninstall();
     taskbar::restore();
     tracing::info!("clean exit");
+    if RESTARTING.load(std::sync::atomic::Ordering::SeqCst) {
+        if std::env::var_os("ORION_GUARDED").is_some() {
+            std::process::exit(update::RESTART_CODE);
+        }
+        if let Ok(me) = std::env::current_exe() {
+            let _ = std::process::Command::new(me).spawn();
+        }
+    }
 }
 
 fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
@@ -553,6 +655,9 @@ fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
     ui.set_show_cal(cfg.panel.show_calendar);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
     ui.set_wp_visible(cfg.appearance.show_wallpaper);
+    ui.set_gap(match cfg.appearance.spacing.as_str() { "tight" => 6.0, "roomy" => 16.0, _ => 10.0 });
+    ui.set_peek_k(match cfg.appearance.peek_speed.as_str() { "quick" => 0.55, "relaxed" => 1.7, _ => 1.0 });
+    ui.set_boot_anim(cfg.appearance.startup_animation);
 }
 
 /// Run `f` with the app state, unless it is busy (re-entrant UI callback).
@@ -1032,6 +1137,9 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
             if !app.cfg.appearance.show_memory {
                 items.push(mi("show-memory", "Show memory", "chip"));
             }
+            if let Some(v) = app.upd.lock().unwrap().ready.clone() {
+                items.push(mi("update-restart", &format!("Restart to update ({v})"), "restart"));
+            }
             items.push(MenuItem { danger: true, ..mi("quit", "Quit Orion", "power") });
         }
         "memory" => {
@@ -1087,6 +1195,7 @@ fn menu_action(app: &mut App, id: &str) {
     match id {
         "settings" => settings::open(app, -1),
         "weather-town" => settings::open(app, 3),
+        "update-restart" => restart_into_update(app),
         "wp-change" => {
             for b in &app.bars {
                 b.ui.set_wp_card(2);
@@ -1459,6 +1568,29 @@ fn logo_image(cache: &mut HashMap<String, Image>, n: &Notif) -> Option<Image> {
 }
 
 /// 4 Hz: clock, memory, battery, media, weather, notifications, timers.
+/// The time as the settings ask: Windows' own short format, or 12 or 24
+/// hours, with or without seconds.
+fn clock_text(cfg: &Config) -> String {
+    let secs = cfg.appearance.clock_seconds;
+    let pic = match (cfg.appearance.clock_hours.as_str(), secs) {
+        ("12", false) => "h:mm tt",
+        ("12", true) => "h:mm:ss tt",
+        ("24", false) => "HH:mm",
+        ("24", true) => "HH:mm:ss",
+        (_, s) => {
+            // Automatic: 12 hours if Windows shows AM/PM here.
+            if sysinfo::time_text("tt").is_empty() {
+                if s { "HH:mm:ss" } else { "HH:mm" }
+            } else if s {
+                "h:mm:ss tt"
+            } else {
+                "h:mm tt"
+            }
+        }
+    };
+    sysinfo::time_text(pic)
+}
+
 /// Pushes only what changed.
 fn tick_texts(shared: &Shared) {
     let Ok(mut app) = shared.try_borrow_mut() else { return };
@@ -1475,7 +1607,7 @@ fn tick_texts(shared: &Shared) {
     };
     let name = app.name.lock().unwrap().clone().unwrap_or_default();
     let mut t = Texts {
-        time: sysinfo::time_text("HH:mm"),
+        time: clock_text(&app.cfg),
         date_short: sysinfo::date_text("ddd d"),
         date_long: sysinfo::date_text("dddd d MMMM"),
         greeting: if name.is_empty() { hello.to_string() } else { format!("{hello}, {name}") },
@@ -1576,7 +1708,7 @@ fn tick_texts(shared: &Shared) {
                     title: n.title.clone(),
                     body,
                     image: logo_image(&mut app.logos, n),
-                    until: now + PEEK_FOR,
+                    until: now + alert_for(&app.cfg),
                 });
             }
         }
@@ -2027,6 +2159,23 @@ fn tick_lists(app: &mut App) {
     let st = app.stash.state.lock().unwrap();
     if st.rev != app.stash_rev {
         app.stash_rev = st.rev;
+        // A new screenshot or download: say so in the pill, like a notification.
+        let newest = st.items.iter().map(|e| e.id).max().unwrap_or(0);
+        if app.stash_primed && newest > app.stash_seen && app.cfg.panel.stash_alerts && !app.cfg.panel.do_not_disturb && app.focus.is_none() && !app.game {
+            if let Some(e) = st.items.iter().find(|e| e.id == newest) {
+                let what = match e.kind {
+                    stash::Kind::Image if e.sub == "Screenshot" => Some("Screenshot saved"),
+                    stash::Kind::File if e.sub != "Copied" => Some("Download finished"),
+                    _ => None,
+                };
+                if let Some(what) = what {
+                    let image = e.thumb.as_ref().map(|t| rgba_image(t.width, t.height, &t.rgba));
+                    app.alert = Some(Alert { kind: 1, title: what.into(), body: format!("{} · in your Stash", e.title), image, until: Instant::now() + alert_for(&app.cfg) });
+                }
+            }
+        }
+        app.stash_seen = app.stash_seen.max(newest);
+        app.stash_primed = true;
         let mut items = Vec::new();
         let mut ids = Vec::new();
         let mut keep = HashSet::new();
@@ -2161,6 +2310,27 @@ fn tick_lists(app: &mut App) {
     }
 }
 
+/// Show the updater's progress in the settings, and say once when a new
+/// version is ready.
+fn tick_update(app: &mut App) {
+    app.upd_auto.store(app.cfg.shell.auto_update, std::sync::atomic::Ordering::SeqCst);
+    let now = app.upd.lock().unwrap().clone();
+    if now == app.upd_seen {
+        return;
+    }
+    if let Some(s) = app.settings.as_ref() {
+        s.set_update_status(now.status.clone().into());
+        s.set_update_ready(now.ready.is_some());
+        s.set_update_busy(now.busy);
+    }
+    if let (Some(v), None) = (&now.ready, &app.upd_seen.ready) {
+        if !app.game && !app.cfg.panel.do_not_disturb {
+            app.alert = Some(Alert { kind: 1, title: format!("Orion {v} is ready"), body: "Right-click the pill and choose Restart to update.".into(), image: None, until: Instant::now() + alert_for(&app.cfg) });
+        }
+    }
+    app.upd_seen = now;
+}
+
 fn tick_slow(shared: &Shared) {
     // Window-procedure events first (no borrow needed).
     let explorer_restarted = shell::take(&shell::TASKBAR_CREATED);
@@ -2174,6 +2344,7 @@ fn tick_slow(shared: &Shared) {
 
     reload_config_if_changed(app);
     update_game_mode(app);
+    tick_update(app);
     if app.cfg.shell.tray_icons != tray::running() {
         if app.cfg.shell.tray_icons {
             tray::start();
