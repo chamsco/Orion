@@ -34,6 +34,21 @@ pub fn enforce(h: RawHwnd, x: i32, y: i32, w: i32, hgt: i32) {
     }
 }
 
+/// A normal window that stays above other apps (the settings): topmost, no
+/// taskbar button, brought to the front now.
+pub fn float_on_top(h: RawHwnd) {
+    let hw = hwnd(h);
+    unsafe {
+        let ex = GetWindowLongPtrW(hw, GWL_EXSTYLE) as u32;
+        let want = (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+        if want != ex {
+            SetWindowLongPtrW(hw, GWL_EXSTYLE, want as isize);
+        }
+        let _ = SetWindowPos(hw, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+    super::apps::activate(h);
+}
+
 pub fn set_visible(h: RawHwnd, visible: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if visible { SW_SHOWNA } else { SW_HIDE });

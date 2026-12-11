@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, procmem, tray, update};
+use orion_platform::win::{calendar, keys, lyrics, procmem, tray, update};
 use orion_platform::win::{game, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -108,6 +108,9 @@ struct Texts {
     title: String,
     artist: String,
     elapsed: String,
+    lyric_a: String,
+    lyric_b: String,
+    lyric_c: String,
     playing: bool,
     progress: f32,
     has_weather: bool,
@@ -177,6 +180,8 @@ struct App {
     exe_names: HashMap<String, String>,
     media: MediaHandle,
     media_rev: u64,
+    lyrics: lyrics::Handle,
+    lyrics_asked: (String, String),
     media_pos: (u64, Instant),
     artwork: Option<Image>,
     glow: Rgba,
@@ -224,6 +229,7 @@ struct App {
     upd_tx: std::sync::mpsc::Sender<()>,
     upd_auto: Arc<std::sync::atomic::AtomicBool>,
     upd_seen: UpdState,
+    wx_shown: Option<weather::Weather>,
     stash_seen: u64,
     stash_primed: bool,
     my_events: Vec<MyEvent>,
@@ -365,9 +371,12 @@ fn spawn_updater(auto: Arc<std::sync::atomic::AtomicBool>) -> (Arc<Mutex<UpdStat
                 g.busy = busy;
             };
             set("Checking…".into(), true);
+            // a short beat so a manual check reads as one
+            std::thread::sleep(Duration::from_millis(700));
             match update::latest() {
-                None => set("Couldn't reach GitHub".into(), false),
-                Some(r) if update::newer(&r.version, ME) => {
+                update::Latest::Unreachable => set("No connection to the update server. Trying again later.".into(), false),
+                update::Latest::None => set(format!("You have the latest version ({ME})"), false),
+                update::Latest::Found(r) if update::newer(&r.version, ME) => {
                     set(format!("Downloading Orion {}…", r.version), true);
                     if update::download(&r) {
                         let mut g = s.lock().unwrap();
@@ -379,7 +388,7 @@ fn spawn_updater(auto: Arc<std::sync::atomic::AtomicBool>) -> (Arc<Mutex<UpdStat
                         set("The download failed; trying again later".into(), false);
                     }
                 }
-                Some(_) => set(format!("Up to date ({ME})"), false),
+                update::Latest::Found(_) => set(format!("You have the latest version ({ME})"), false),
             }
         }
     });
@@ -475,6 +484,8 @@ pub fn run() {
         exe_names: HashMap::new(),
         media: media::spawn(),
         media_rev: u64::MAX,
+        lyrics: lyrics::spawn(),
+        lyrics_asked: Default::default(),
         media_pos: (0, Instant::now()),
         artwork: None,
         glow: (0x5f, 0x2d, 0x31, 255),
@@ -520,6 +531,7 @@ pub fn run() {
         upd_tx,
         upd_auto,
         upd_seen: UpdState::default(),
+        wx_shown: None,
         stash_seen: 0,
         stash_primed: false,
         my_events: load_events(),
@@ -617,8 +629,11 @@ fn save_config(app: &mut App) {
 }
 
 fn hwnd_of(ui: &BarWindow) -> Option<RawHwnd> {
-    ui.window()
-        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+    window_hwnd(ui.window())
+}
+
+fn window_hwnd(w: &slint::Window) -> Option<RawHwnd> {
+    w.with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
             _ => None,
         })
@@ -1081,7 +1096,11 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
             });
         });
     }
-    ui.on_weather_clicked(|| {});
+    {
+        let w = weak.clone();
+        ui.on_ai_clicked(move || with_app(&w, |app| settings::open(app, 10)));
+    }
+    ui.set_ai_ready(keys::has("anthropic") || keys::has("openai"));
 
     if let Ok(app) = shared.try_borrow() {
         apply_theme(&ui, &app.theme);
@@ -1550,6 +1569,122 @@ fn clock_in(d: Duration) -> String {
     (chrono::Local::now() + chrono::Duration::from_std(d).unwrap_or_default()).format("%H:%M").to_string()
 }
 
+/// The weather view's model: words and numbers as shown.
+fn weather_models(w: &weather::Weather, f: bool) -> (WxNow, Vec<WxHour>, Vec<WxDay>) {
+    let deg = |t: i32| format!("{t}°");
+    let compass = |d: i32| ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][(((d as f32 + 22.5).rem_euclid(360.0)) / 45.0) as usize % 8];
+    let (hi, lo) = w.days.first().map(|d| (d.2, d.1)).unwrap_or((w.temp, w.temp));
+    let uv_words = match w.uv {
+        u if u < 3.0 => "Low",
+        u if u < 6.0 => "Moderate",
+        u if u < 8.0 => "High",
+        u if u < 11.0 => "Very high",
+        _ => "Extreme",
+    };
+    let _ = f;
+    let wind_unit = "km/h";
+    let vis_words = match w.visibility {
+        v if v >= 20.0 => "Clear view",
+        v if v >= 10.0 => "Good",
+        v if v >= 4.0 => "Moderate",
+        _ => "Poor",
+    };
+    let press_words = match w.pressure {
+        p if p >= 1020 => "High, settled",
+        p if p >= 1005 => "Normal",
+        _ => "Low, unsettled",
+    };
+    let cloud_words = match w.cloud {
+        c if c >= 90 => "Overcast",
+        c if c >= 60 => "Mostly cloudy",
+        c if c >= 30 => "Partly cloudy",
+        _ => "Mostly clear",
+    };
+    // sun: next sunrise or sunset
+    let now = chrono::Local::now().format("%H:%M").to_string();
+    let (sun, sun_sub) = if !w.sunrise.is_empty() && now < w.sunrise {
+        (w.sunrise.clone(), "Rises".to_string())
+    } else if !w.sunset.is_empty() && now < w.sunset {
+        (w.sunset.clone(), "Sets".to_string())
+    } else {
+        (w.sunrise.clone(), "Rises tomorrow".to_string())
+    };
+    let wx = WxNow {
+        town: w.town.clone().into(),
+        temp: deg(w.temp).into(),
+        words: weather::words_of(w.code).into(),
+        line: format!("Feels like {}  ·  H {}  L {}", deg(w.feels), deg(hi), deg(lo)).into(),
+        sky: sky_index(w.sky),
+        day: w.is_day,
+        wind: format!("{} {wind_unit}", w.wind).into(),
+        wind_sub: format!("{} · gusts {}", compass(w.wind_dir), w.gusts).into(),
+        wind_deg: w.wind_dir as f32,
+        humidity: format!("{}%", w.humidity).into(),
+        humidity_sub: format!("Dew point {}", deg(w.dew)).into(),
+        uv: format!("{:.0}", w.uv).into(),
+        uv_sub: uv_words.into(),
+        uv_frac: (w.uv / 11.0).clamp(0.0, 1.0),
+        rain: format!("{}%", w.rain_chance).into(),
+        rain_sub: format!("{:.1} mm expected", w.rain_today).into(),
+        visibility: format!("{:.0} km", w.visibility).into(),
+        visibility_sub: vis_words.into(),
+        pressure: format!("{} hPa", w.pressure).into(),
+        pressure_sub: press_words.into(),
+        cloud: format!("{}%", w.cloud).into(),
+        cloud_sub: cloud_words.into(),
+        sun: sun.into(),
+        sun_sub: sun_sub.into(),
+        sun_frac: 0.0,
+    };
+    let (tmin, tmax) = w.hours.iter().fold((i32::MAX, i32::MIN), |(a, b), h| (a.min(h.1), b.max(h.1)));
+    let span = (tmax - tmin).max(1) as f32;
+    let hours = w
+        .hours
+        .iter()
+        .enumerate()
+        .map(|(i, h)| WxHour {
+            label: if i == 0 { "Now".into() } else { format!("{}h", h.0).into() },
+            temp: deg(h.1).into(),
+            y: (h.1 - tmin) as f32 / span,
+            sky: sky_index(h.2),
+            day: h.3,
+        })
+        .collect();
+    let (wmin, wmax) = w.days.iter().fold((i32::MAX, i32::MIN), |(a, b), d| (a.min(d.1), b.max(d.2)));
+    let wspan = (wmax - wmin).max(1) as f32;
+    let days = w
+        .days
+        .iter()
+        .enumerate()
+        .map(|(i, d)| WxDay {
+            name: if i == 0 {
+                "Today".into()
+            } else {
+                // the locale's short day name: a date in a week starting on Monday 2024-01-01
+                sysinfo::format_date(2024, 1, 1 + d.0, "ddd").into()
+            },
+            sky: sky_index(d.3),
+            rain: if d.4 >= 20 { format!("{}%", d.4).into() } else { SharedString::new() },
+            lo: deg(d.1).into(),
+            hi: deg(d.2).into(),
+            a: (d.1 - wmin) as f32 / wspan,
+            b: (d.2 - wmin) as f32 / wspan,
+            now: if i == 0 { ((w.temp - wmin) as f32 / wspan).clamp(0.0, 1.0) } else { -1.0 },
+        })
+        .collect();
+    (wx, hours, days)
+}
+
+/// 199 KB, 3.4 MB
+fn human_size(n: u64) -> String {
+    match n {
+        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / (1u64 << 30) as f64),
+        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1u64 << 20) as f64),
+        n if n >= 1 << 10 => format!("{} KB", n >> 10),
+        n => format!("{n} B"),
+    }
+}
+
 fn sky_index(s: Sky) -> i32 {
     match s {
         Sky::Clear => 0,
@@ -1647,12 +1782,46 @@ fn tick_texts(shared: &Shared) {
     t.artist = snap.artist.clone();
     t.playing = snap.playing;
     t.elapsed = fmt_mmss(pos.min(snap.duration_ms.max(pos)));
+    // synced lyrics: the line being sung and the two after it
+    if t.has_media && app.cfg.panel.lyrics {
+        let key = (snap.title.clone(), snap.artist.clone());
+        if key != app.lyrics_asked {
+            app.lyrics.want(&key.0, &key.1, snap.duration_ms);
+            app.lyrics_asked = key.clone();
+        }
+        let st = app.lyrics.state.lock().unwrap();
+        if st.key == key && !st.lines.is_empty() {
+            let l = &st.lines;
+            let at = |i: usize| l.get(i).map(|x| if x.1.is_empty() { "♪".to_string() } else { x.1.clone() }).unwrap_or_default();
+            match orion_core::lrc::current(l, pos + 200) {
+                Some(i) => {
+                    t.lyric_a = at(i);
+                    t.lyric_b = at(i + 1);
+                    t.lyric_c = at(i + 2);
+                }
+                None => {
+                    t.lyric_a = "♪".into();
+                    t.lyric_b = at(0);
+                    t.lyric_c = at(1);
+                }
+            }
+        }
+    }
     t.progress = if snap.duration_ms > 0 { (pos as f32 / snap.duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
     // Round so a paused or unknown track does not cause redraws.
     t.progress = (t.progress * 400.0).round() / 400.0;
 
     // ---- weather ----
     if let Some(w) = app.weather.lock().unwrap().current.clone() {
+        if app.wx_shown.as_ref() != Some(&w) {
+            let (wx, hours, days) = weather_models(&w, app.cfg.weather.units == "fahrenheit");
+            for b in &app.bars {
+                b.ui.set_wx(wx.clone());
+                b.ui.set_wx_hours(slint::ModelRc::new(slint::VecModel::from(hours.clone())));
+                b.ui.set_wx_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
+            }
+            app.wx_shown = Some(w.clone());
+        }
         t.has_weather = true;
         t.weather_temp = format!("{}°", w.temp);
         t.weather_sky = sky_index(w.sky);
@@ -1701,7 +1870,21 @@ fn tick_texts(shared: &Shared) {
     if notes.status == notify::Status::Allowed {
         let unix_now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         if app.notes_primed && !quiet {
-            if let Some(n) = fresh.iter().find(|n| unix_now - n.time < 30) {
+            // one-time codes go to the Stash, and the pill says so
+            for n in fresh.iter().filter(|n| unix_now - n.time < 120) {
+                if let Some(code) = orion_core::otp::find_code(&format!("{}\n{}", n.title, n.body)) {
+                    app.stash.send(stash::Command::Code { code: code.clone(), app: n.app.clone() });
+                    let shown = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
+                    app.alert = Some(Alert {
+                        kind: 1,
+                        title: format!("Code {shown}"),
+                        body: format!("{} · in your Stash, click it there to copy", n.app),
+                        image: logo_image(&mut app.logos, n),
+                        until: now + alert_for(&app.cfg) + Duration::from_secs(5),
+                    });
+                }
+            }
+            if let Some(n) = fresh.iter().find(|n| unix_now - n.time < 30 && orion_core::otp::find_code(&format!("{}\n{}", n.title, n.body)).is_none()) {
                 let body = if n.body.is_empty() { n.app.clone() } else { format!("{} · {}", n.app, n.body) };
                 app.alert = Some(Alert {
                     kind: 1,
@@ -1739,7 +1922,7 @@ fn tick_texts(shared: &Shared) {
             app.notes_shown = shown;
             for b in &app.bars {
                 b.ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
-                b.ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(items.iter().take(2).cloned().collect::<Vec<_>>())));
+                b.ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(items.iter().take(3).cloned().collect::<Vec<_>>())));
             }
         }
     }
@@ -1842,6 +2025,9 @@ fn tick_texts(shared: &Shared) {
         push!(title, set_media_title);
         push!(artist, set_media_artist);
         push!(elapsed, set_media_elapsed);
+        push!(lyric_a, set_lyric_a);
+        push!(lyric_b, set_lyric_b);
+        push!(lyric_c, set_lyric_c);
         push!(playing, set_playing);
         push!(progress, set_progress);
         push!(has_weather, set_has_weather);
@@ -2195,11 +2381,17 @@ fn tick_lists(app: &mut App) {
                 stash::Kind::Image => 1,
                 stash::Kind::File => 2,
                 stash::Kind::Note => 3,
+                stash::Kind::Code => 4,
+            };
+            let size = e.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+            let sub = match (size, e.kind) {
+                (Some(n), stash::Kind::File | stash::Kind::Image) => format!("{} · {}", human_size(n), e.sub),
+                _ => e.sub.clone(),
             };
             items.push(StashItem {
                 kind,
                 title: e.title.clone().into(),
-                sub: e.sub.clone().into(),
+                sub: sub.into(),
                 has_image: img.is_some(),
                 image: img.unwrap_or_default(),
             });
@@ -2285,7 +2477,14 @@ fn tick_lists(app: &mut App) {
             if let Some(c) = today_text.chars().next() {
                 today_text = c.to_uppercase().collect::<String>() + &today_text[c.len_utf8()..];
             }
+            let short: Vec<SharedString> = (0..7)
+                .map(|i| {
+                    let d = monday + chrono::Duration::days(i);
+                    sysinfo::format_date(d.year(), d.month(), d.day(), "ddd").into()
+                })
+                .collect();
             for b in &app.bars {
+                b.ui.set_cal_weekdays_short(slint::ModelRc::new(slint::VecModel::from(short.clone())));
                 b.ui.set_week_days(slint::ModelRc::new(slint::VecModel::from(week.clone())));
                 b.ui.set_today_text(today_text.clone().into());
                 b.ui.set_cal_title(title.clone().into());

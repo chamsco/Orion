@@ -24,7 +24,7 @@ pub struct CalendarConfig {
 }
 
 /// Bumped when a default changes in a way old files must pick up.
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -128,6 +128,8 @@ pub struct PanelConfig {
     pub stash_alerts: bool,
     /// Seconds a notification stays in the pill.
     pub alert_seconds: u32,
+    /// Synced lyrics under the music (LRCLIB).
+    pub lyrics: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -266,7 +268,7 @@ impl Default for PanelConfig {
             do_not_disturb: false,
             timer_presets: vec![5, 10, 25, 45],
             focus_presets: vec![25, 50, 90],
-            layout: "list".into(),
+            layout: "tiles".into(),
             show_media: true,
             show_stash: true,
             show_todo: true,
@@ -274,6 +276,7 @@ impl Default for PanelConfig {
             show_calendar: true,
             stash_alerts: true,
             alert_seconds: 5,
+            lyrics: true,
         }
     }
 }
@@ -305,6 +308,10 @@ impl Config {
         if self.version < 3 {
             // v3: Orion replaces the taskbar by default.
             self.shell.hide_taskbar = true;
+        }
+        if self.version < 4 {
+            // v4 (0.8): the home panel is tiles you click into, like Oriel's.
+            self.panel.layout = "tiles".into();
         }
         self.version = CONFIG_VERSION;
         true
@@ -377,7 +384,10 @@ mod tests {
         let c = Config::parse("version = 3\n[shell]\nreserve_top = false\n").unwrap();
         assert!(!c.shell.reserve_top);
         assert!(c.shell.peek_on_hover);
-        assert_eq!(c.panel.layout, "list");
+        assert_eq!(c.panel.layout, "tiles");
+        let (m, changed) = Config::parse_migrating("version = 3\n[panel]\nlayout = \"list\"\n").unwrap();
+        assert!(changed);
+        assert_eq!(m.panel.layout, "tiles");
         assert_eq!(c.search.quick_links.len(), 4);
     }
 

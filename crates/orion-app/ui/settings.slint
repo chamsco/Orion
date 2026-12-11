@@ -187,11 +187,27 @@ component Seg inherits Rectangle {
 component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    // three dots pulse in turn while something runs
+    in property <bool> busy;
     callback clicked();
     height: 30px;
     border-radius: 8px;
     background: root.primary ? (ta.has-hover ? SetTheme.accent.brighter(0.1) : SetTheme.accent) : (ta.has-hover ? #ffffff22 : #ffffff14);
+    animate background { duration: 150ms; }
+    if root.busy: HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        for k in 3: Rectangle {
+            y: (root.height - 6px) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: SetTheme.text;
+            opacity: 0.25 + 0.75 * max(0, sin(((animation-tick() / 1ms) * 0.4 - k * 60) * 1deg));
+        }
+    }
     Text {
+        visible: !root.busy;
         text: root.text;
         color: root.primary ? #101014 : SetTheme.text;
         font-size: 12px;
@@ -205,11 +221,13 @@ component NavItem inherits Rectangle {
     in property <string> label;
     in property <bool> active;
     callback clicked();
-    height: 34px;
+    height: 31px;
     border-radius: 8px;
     background: root.active ? #ffffff14 : ta.has-hover ? #ffffff0a : transparent;
+    animate background { duration: 180ms; easing: ease-out; }
     Icon {
-        x: 12px;
+        x: root.active ? 14px : 12px;
+        animate x { duration: 220ms; easing: cubic-bezier(0.2, 1.3, 0.4, 1); }
         name: root.icon;
         tint: root.active ? SetTheme.accent : SetTheme.muted;
     }
@@ -225,7 +243,7 @@ component NavItem inherits Rectangle {
 
 export component SettingsWindow inherits Window {
     title: "Orion settings";
-    default-font-family: "Segoe UI Variable Text";
+    default-font-family: "Figtree";
     no-frame: true;
     background: transparent;
     width: 900px;
@@ -241,13 +259,32 @@ export component SettingsWindow inherits Window {
     in property <string> user-initial: "C";
     in property <string> greeting: "Good evening";
     // for "Find a setting": which pages match, in page order
-    in property <[bool]> page-match: [true, true, true, true, true, true, true, true, true, true];
+    in property <[bool]> page-match: [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
     property <bool> finding: find-input.text != "";
     callback find(string);
     callback closed();
 
     in property <string> version;
     in-out property <int> page;
+    // page switch: the new page fades in and slides up a little
+    property <float> page-k: 1;
+    property <bool> page-snap;
+    animate page-k { duration: root.page-snap ? 0ms : 260ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
+    changed page => {
+        root.page-snap = true;
+        root.page-k = 0;
+        root.page-kick = true;
+    }
+    property <bool> page-kick;
+    Timer {
+        interval: 16ms;
+        running: root.page-kick;
+        triggered => {
+            root.page-kick = false;
+            root.page-snap = false;
+            root.page-k = 1;
+        }
+    }
     // Updates
     in-out property <bool> auto-update;
     in property <string> update-status;
@@ -286,6 +323,16 @@ export component SettingsWindow inherits Window {
     // index into ["3 s", "5 s", "8 s", "12 s"]
     in-out property <int> alert-secs: 1;
     callback stash-clear();
+    // Sound and music
+    in-out property <bool> lyrics;
+    // AI chat
+    in property <bool> has-anthropic;
+    in property <bool> has-openai;
+    callback key-set(string, string);
+    // Help
+    property <bool> restore-armed;
+    callback restore-defaults();
+    callback replay-startup();
     // index into `accents`; -1: a colour set by hand in the file
     in-out property <int> accent;
     // Home panel
@@ -329,12 +376,17 @@ export component SettingsWindow inherits Window {
         { icon: "bell", label: "Notifications", sub: "What shows up in the pill, and for how long." },
         { icon: "lock", label: "Privacy", sub: "Only these go online, and this is what each sends." },
         { icon: "pointer", label: "Shortcuts", sub: "Every key and gesture in one place." },
+        { icon: "chat", label: "AI chat", sub: "Claude or ChatGPT, with your own key." },
+        { icon: "grid", label: "Widgets", sub: "Small pills of your own, either side of the islands." },
+        { icon: "volume", label: "Sound and music", sub: "Lyrics and what plays." },
+        { icon: "taskbar", label: "Windows", sub: "How much of Windows Orion takes over." },
     ];
     // sidebar order, with a gap before each new group
     property <[{i: int, gap: bool}]> order: [
-        { i: 0, gap: false }, { i: 2, gap: false }, { i: 1, gap: false }, { i: 3, gap: false },
-        { i: 4, gap: true }, { i: 7, gap: false }, { i: 9, gap: false },
-        { i: 5, gap: true }, { i: 8, gap: false }, { i: 6, gap: false },
+        { i: 0, gap: false }, { i: 2, gap: false },
+        { i: 1, gap: true }, { i: 11, gap: false }, { i: 3, gap: false }, { i: 4, gap: false }, { i: 10, gap: false },
+        { i: 7, gap: true }, { i: 12, gap: false }, { i: 9, gap: false },
+        { i: 13, gap: true }, { i: 5, gap: false }, { i: 8, gap: false }, { i: 6, gap: false },
     ];
     property <length> card-y: 0px;
 
@@ -479,7 +531,7 @@ export component SettingsWindow inherits Window {
             Rectangle { height: 12px; }
             for o in root.order: VerticalLayout {
                 if o.gap: Rectangle {
-                    height: 17px;
+                    height: 13px;
                     Rectangle {
                         x: 12px;
                         width: parent.width - 24px;
@@ -522,6 +574,8 @@ export component SettingsWindow inherits Window {
     }
 
     flick := Flickable {
+        opacity: root.page-k;
+        y: (1 - root.page-k) * 12px;
         x: 232px;
         width: parent.width - 232px;
         height: parent.height;
@@ -575,40 +629,34 @@ export component SettingsWindow inherits Window {
                     }
                 }
                 Group {
-                    title: "Taskbar";
+                    title: "Help";
                     Row {
-                        title: "Replace the Windows taskbar";
-                        help: "Hide it while Orion runs. It comes back whenever Orion closes.";
-                        Toggle {
-                            on <=> root.hide-taskbar;
-                            toggled => { root.changed(); }
+                        title: "Replay the start-up";
+                        help: "Watch the islands come out of the pill again.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Replay";
+                            clicked => { root.replay-startup(); }
                         }
                     }
                     Line { }
                     Row {
-                        title: "Keep windows below the bar";
-                        help: "Maximised windows start under the islands instead of behind them.";
-                        Toggle {
-                            on <=> root.reserve-top;
-                            toggled => { root.changed(); }
-                        }
-                    }
-                    Line { }
-                    Row {
-                        title: "Orion Start";
-                        help: "The Windows key and the Start button open Orion's own Start. Off: the Windows Start menu.";
-                        Toggle {
-                            on <=> root.orion-start;
-                            toggled => { root.changed(); }
-                        }
-                    }
-                    Line { }
-                    Row {
-                        title: "Orion Alt+Tab";
-                        help: "Alt+Tab shows your windows under the pill with live previews. Off while a game is in front.";
-                        Toggle {
-                            on <=> root.alt-tab;
-                            toggled => { root.changed(); }
+                        title: "Restore defaults";
+                        help: root.restore-armed ? "Click again to put every setting back. Your Stash, to-dos and calendar links stay." : "Puts every setting here back the way it came.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: root.restore-armed ? "Restore now" : "Restore";
+                            primary: root.restore-armed;
+                            clicked => {
+                                if root.restore-armed {
+                                    root.restore-armed = false;
+                                    root.restore-defaults();
+                                } else {
+                                    root.restore-armed = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -1050,7 +1098,9 @@ export component SettingsWindow inherits Window {
                         control-w: 150px;
                         Button {
                             width: 150px;
-                            text: root.update-ready ? "Restart to update" : root.update-busy ? "Checking…" : "Check for updates";
+                            text: root.update-ready ? "Restart to update" : "Check for updates";
+                            busy: root.update-busy && !root.update-ready;
+                            primary: root.update-ready;
                             clicked => {
                                 if root.update-ready { root.update-restart(); } else if !root.update-busy { root.update-check(); }
                             }
@@ -1085,6 +1135,146 @@ export component SettingsWindow inherits Window {
                             width: 110px;
                             text: "Open folder";
                             clicked => { root.open-logs(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- AI chat ----------------
+            if root.page == 10: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Claude (Anthropic)";
+                        help: root.has-anthropic ? "Key saved, sealed by Windows for you on this PC." : "Paste a key from console.anthropic.com. Sealed by Windows, never in the settings file.";
+                        control-w: 260px;
+                        Field {
+                            width: 260px;
+                            placeholder: root.has-anthropic ? "•••••••• (paste to replace)" : "sk-ant-…";
+                            committed(t) => {
+                                if t != "" {
+                                    root.key-set("anthropic", t);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "ChatGPT (OpenAI)";
+                        help: root.has-openai ? "Key saved, sealed by Windows for you on this PC." : "Paste a key from platform.openai.com. Sealed by Windows, never in the settings file.";
+                        control-w: 260px;
+                        Field {
+                            width: 260px;
+                            placeholder: root.has-openai ? "•••••••• (paste to replace)" : "sk-…";
+                            committed(t) => {
+                                if t != "" {
+                                    root.key-set("openai", t);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Remove both keys";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Remove";
+                            clicked => {
+                                root.key-set("anthropic", "");
+                                root.key-set("openai", "");
+                            }
+                        }
+                    }
+                }
+                Group {
+                    Row {
+                        title: "The chat window";
+                        help: "Not built yet: it comes after the rest of your list. The keys you add now will be used then.";
+                    }
+                }
+            }
+
+            // ---------------- Widgets ----------------
+            if root.page == 11: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Widgets are next";
+                        help: "Small pills either side of the islands: rest on one and it opens, right-click to move it or take it off.";
+                    }
+                    Line { }
+                    Row {
+                        title: "First set (no accounts)";
+                        help: "Processor, graphics, network, battery, uptime, keep awake, world clocks, day progress, storage, recycle bin, stopwatch, Pomodoro, currency (Frankfurter), coins (CoinGecko), Hacker News, wallpapers (Wallhaven, Lorem Picsum).";
+                    }
+                }
+            }
+
+            // ---------------- Sound and music ----------------
+            if root.page == 12: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    Row {
+                        title: "Synced lyrics";
+                        help: "Under the music in the home panel, from LRCLIB. Only the song's title, artist and length are sent.";
+                        Toggle {
+                            on <=> root.lyrics;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Now playing";
+                        help: "Show the music in the home panel and the pill.";
+                        Toggle {
+                            on <=> root.show-media;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- Windows ----------------
+            if root.page == 13: VerticalLayout {
+                spacing: 18px;
+                Group {
+                    title: "How much of Windows Orion takes over";
+                    Row {
+                        title: "Replace the Windows taskbar";
+                        help: "Hide it while Orion runs. It comes back whenever Orion closes.";
+                        Toggle {
+                            on <=> root.hide-taskbar;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Keep windows below the bar";
+                        help: "Maximised windows start under the islands instead of behind them.";
+                        Toggle {
+                            on <=> root.reserve-top;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Orion Start";
+                        help: "The Windows key and the Start button open Orion's own Start. Off: the Windows Start menu.";
+                        Toggle {
+                            on <=> root.orion-start;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Orion Alt+Tab";
+                        help: "Alt+Tab shows your windows under the pill with live previews. Off while a game is in front.";
+                        Toggle {
+                            on <=> root.alt-tab;
+                            toggled => { root.changed(); }
                         }
                     }
                 }

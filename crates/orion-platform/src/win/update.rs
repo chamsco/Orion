@@ -55,11 +55,6 @@ fn client() -> windows::core::Result<HttpClient> {
     Ok(c)
 }
 
-fn get_text(url: &str) -> windows::core::Result<String> {
-    let uri = Uri::CreateUri(&HSTRING::from(url))?;
-    Ok(client()?.GetStringAsync(&uri)?.join()?.to_string_lossy())
-}
-
 fn get_bytes(url: &str) -> windows::core::Result<Vec<u8>> {
     let uri = Uri::CreateUri(&HSTRING::from(url))?;
     let buf = client()?.GetBufferAsync(&uri)?.join()?;
@@ -80,18 +75,37 @@ pub fn newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
-/// The latest published release, if GitHub answers.
-pub fn latest() -> Option<Release> {
-    let text = get_text(&format!("https://api.github.com/repos/{REPO}/releases/latest")).ok()?;
-    let r: GhRelease = serde_json::from_str(&text).ok()?;
-    if r.draft || r.prerelease {
-        return None;
+/// What GitHub says about the latest release.
+pub enum Latest {
+    Found(Release),
+    /// No release published yet.
+    None,
+    /// No answer (offline, GitHub down, rate limit).
+    Unreachable,
+}
+
+/// The latest published release.
+pub fn latest() -> Latest {
+    let get = || -> windows::core::Result<(u16, String)> {
+        let uri = Uri::CreateUri(&HSTRING::from(format!("https://api.github.com/repos/{REPO}/releases/latest")))?;
+        let resp = client()?.GetAsync(&uri)?.join()?;
+        let code = resp.StatusCode()?.0 as u16;
+        let body = resp.Content()?.ReadAsStringAsync()?.join()?.to_string_lossy();
+        Ok((code, body))
+    };
+    match get() {
+        Ok((404, _)) => Latest::None,
+        Ok((200, text)) => match serde_json::from_str::<GhRelease>(&text) {
+            Ok(r) if !r.draft && !r.prerelease => Latest::Found(Release {
+                version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
+                notes: r.body.unwrap_or_default(),
+                assets: r.assets.into_iter().map(|a| (a.name, a.browser_download_url, a.size)).collect(),
+            }),
+            Ok(_) => Latest::None,
+            Err(_) => Latest::Unreachable,
+        },
+        _ => Latest::Unreachable,
     }
-    Some(Release {
-        version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
-        notes: r.body.unwrap_or_default(),
-        assets: r.assets.into_iter().map(|a| (a.name, a.browser_download_url, a.size)).collect(),
-    })
 }
 
 fn update_dir() -> PathBuf {

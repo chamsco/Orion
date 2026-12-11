@@ -32,6 +32,54 @@ export struct TrayItem {
     tip: string,
 }
 
+export struct WxNow {
+    town: string,
+    temp: string,
+    words: string,
+    line: string,
+    sky: int,
+    day: bool,
+    wind: string,
+    wind-sub: string,
+    wind-deg: float,
+    humidity: string,
+    humidity-sub: string,
+    uv: string,
+    uv-sub: string,
+    uv-frac: float,
+    rain: string,
+    rain-sub: string,
+    visibility: string,
+    visibility-sub: string,
+    pressure: string,
+    pressure-sub: string,
+    cloud: string,
+    cloud-sub: string,
+    sun: string,
+    sun-sub: string,
+    sun-frac: float,
+}
+export struct WxHour {
+    label: string,
+    temp: string,
+    // 0..1, for the line
+    y: float,
+    sky: int,
+    day: bool,
+}
+export struct WxDay {
+    name: string,
+    sky: int,
+    rain: string,
+    lo: string,
+    hi: string,
+    // where the day's range sits on the week's, 0..1
+    a: float,
+    b: float,
+    // today: where now sits, else -1
+    now: float,
+}
+
 export struct AgendaItem {
     when: string,
     title: string,
@@ -351,6 +399,70 @@ component StashTile inherits Rectangle {
     }
 }
 
+export component TrayCard inherits Card {
+    in property <Palette> pal;
+    in property <[TrayItem]> tray;
+    callback tray-click(int, string, length, length);
+    property <int> per-row: max(1, floor((self.width - 16px) / 34px));
+    property <int> hot: -1;
+    base: root.pal.card;
+    height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
+    Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }
+    Text { x: 30px; y: 9px; text: "Background"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+    if root.hot >= 0: Text {
+        x: 110px;
+        y: 9px;
+        width: parent.width - 122px;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        text: root.tray[root.hot].tip;
+        color: root.pal.text;
+        font-size: 11.5px;
+        font-weight: 650;
+        overflow: elide;
+    }
+    for t[i] in root.tray: Rectangle {
+        x: 8px + mod(i, root.per-row) * 34px;
+        y: 32px + floor(i / root.per-row) * 34px;
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: tta.has-hover ? #ffffff1a : transparent;
+        animate background { duration: 100ms; }
+        if t.has-icon: Image {
+            width: 18px;
+            height: 18px;
+            source: t.icon;
+            image-fit: contain;
+        }
+        if !t.has-icon: Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            background: root.pal.accent-soft;
+        }
+        tta := TouchArea {
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hot = i;
+                } else if (root.hot == i) {
+                    root.hot = -1;
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                    root.tray-click(i, "right", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => {
+                root.tray-click(i, "left", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            double-clicked => {
+                root.tray-click(i, "double", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+}
+
 export component HomePanel inherits Rectangle {
     in property <Palette> pal;
     in property <color> orange: #ffad4a;
@@ -384,6 +496,8 @@ export component HomePanel inherits Rectangle {
     // 0 main, 1 timer, 2 focus; in tiles layout also 3 stash, 4 to-do,
     // 5 notifications, 6 calendar (each opens in place)
     in-out property <int> view: 0;
+    // the Stash view's filter: 0 all, 1 text, 2 files, 3 codes
+    in-out property <int> stash-filter: 0;
     // Layout: one long list (default) or compact tiles that open in place.
     in property <bool> tiles;
     in property <bool> show-media: true;
@@ -413,10 +527,21 @@ export component HomePanel inherits Rectangle {
     in property <bool> notif-denied;
     in property <string> cal-title;
     in property <[string]> cal-weekdays;
+    // "lun.", "mar." … for the week strip, Monday first
+    in property <[string]> cal-weekdays-short;
     in property <[CalDay]> cal-days;
 
     callback close();
     callback weather-clicked();
+    callback ai-clicked();
+    in property <WxNow> wx;
+    // synced lyrics: the line being sung, then the next two
+    in property <string> lyric-a;
+    in property <string> lyric-b;
+    in property <string> lyric-c;
+    in property <[WxHour]> wx-hours;
+    in property <[WxDay]> wx-days;
+    in property <bool> ai-ready;
     callback play-pause();
     callback next();
     callback previous();
@@ -461,6 +586,21 @@ export component HomePanel inherits Rectangle {
     }
 
     property <length> pad: 14px;
+    // the hourly line: through each hour's dot, filled faintly below
+    pure function hours-line(w: float, cw: float) -> string {
+        let n = root.wx-hours.length;
+        if (n < 2) {
+            return "M 0 0";
+        }
+        let path = "M " + (cw / 2) + " " + (34 + (1 - root.wx-hours[0].y) * 24);
+        let i = 1;
+        return path
+            + (n > 1 ? " L " + (cw * 1.5) + " " + (34 + (1 - root.wx-hours[1].y) * 24) : "")
+            + (n > 2 ? " L " + (cw * 2.5) + " " + (34 + (1 - root.wx-hours[2].y) * 24) : "")
+            + (n > 3 ? " L " + (cw * 3.5) + " " + (34 + (1 - root.wx-hours[3].y) * 24) : "")
+            + (n > 4 ? " L " + (cw * 4.5) + " " + (34 + (1 - root.wx-hours[4].y) * 24) : "")
+            + (n > 5 ? " L " + (cw * 5.5) + " " + (34 + (1 - root.wx-hours[5].y) * 24) : "");
+    }
 
     flick := Flickable {
         width: root.width;
@@ -474,7 +614,7 @@ export component HomePanel inherits Rectangle {
             alignment: start;
 
             // ---- you, the date, the time (clock on the name's line) ----
-            Rectangle {
+            if root.view != 7: Rectangle {
                 height: 46px;
                 head-ta := TouchArea { clicked => { root.close(); } }
                 Text {
@@ -531,7 +671,7 @@ export component HomePanel inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
-                        wta := TouchArea { clicked => { root.weather-clicked(); } }
+                        wta := TouchArea { mouse-cursor: pointer; clicked => { root.view = 7; root.weather-clicked(); } }
                     }
                     Text {
                         text: root.time;
@@ -540,6 +680,18 @@ export component HomePanel inherits Rectangle {
                         font-weight: 700;
                         vertical-alignment: center;
                     }
+                }
+            }
+
+            // ---- the latest notifications, above everything else (tiles) ----
+            if root.tiles && root.view == 0 && root.show-notifs && root.notifs-top.length > 0: VerticalLayout {
+                spacing: 6px;
+                for n[k] in root.notifs-top: NotifCard {
+                    pal: root.pal;
+                    n: n;
+                    open => { root.notif-open(k); }
+                    dismiss => { root.notif-dismiss(k); }
+                    keep => { root.notif-keep(k); }
                 }
             }
 
@@ -631,6 +783,16 @@ export component HomePanel inherits Rectangle {
                 }
             }
 
+            // ---- synced lyrics ----
+            if root.has-media && root.show-media && root.view < 3 && root.lyric-a != "": VerticalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 3px;
+                Text { text: root.lyric-a; color: root.pal.text; font-size: 14px; font-weight: 750; wrap: word-wrap; }
+                Text { text: root.lyric-b; color: root.pal.text.with-alpha(0.55); font-size: 13px; font-weight: 650; overflow: elide; }
+                Text { text: root.lyric-c; color: root.pal.text.with-alpha(0.25); font-size: 13px; font-weight: 650; overflow: elide; }
+            }
+
             // ---- timer and focus ----
             if root.view == 0: HorizontalLayout {
                 height: 60px;
@@ -716,6 +878,24 @@ export component HomePanel inherits Rectangle {
                     overflow: elide;
                 }
             }
+            if root.tiles && root.view == 0: Card {
+                height: 56px;
+                base: root.pal.card;
+                hoverable: true;
+                clicked => { root.ai-clicked(); }
+                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "chat"; tint: root.pal.muted; stroke-w: 1.5px; }
+                Text { x: 30px; y: 9px; text: "AI chat"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                Text {
+                    x: 12px;
+                    y: 29px;
+                    width: parent.width - 24px;
+                    text: root.ai-ready ? "Ask anything" : "Add your API key";
+                    color: root.ai-ready ? root.pal.text : root.pal.muted;
+                    font-size: 13px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+            }
             if root.tiles && root.view == 0 && (root.show-todo || root.show-notifs): HorizontalLayout {
                 height: 56px;
                 spacing: 8px;
@@ -755,48 +935,115 @@ export component HomePanel inherits Rectangle {
                     }
                 }
             }
-            if root.tiles && root.view == 0 && root.show-cal: Card {
-                height: 74px;
-                base: root.pal.card;
-                hoverable: true;
-                clicked => { root.view = 6; }
-                Text { x: 12px; y: 9px; text: root.today-text; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
-                if root.agenda.length > 0: Text {
-                    x: parent.width * 0.45;
-                    y: 9px;
-                    width: parent.width * 0.55 - 12px;
-                    horizontal-alignment: TextHorizontalAlignment.right;
-                    text: root.agenda[0].when + " · " + root.agenda[0].title;
-                    color: root.agenda[0].now ? root.pal.accent : root.pal.text;
-                    font-size: 11.5px;
-                    font-weight: 700;
-                    overflow: elide;
-                }
-                property <length> cw: (self.width - 16px) / 7;
-                for w[i] in root.cal-weekdays: Text {
-                    x: 8px + i * parent.cw;
-                    y: 28px;
-                    width: parent.cw;
-                    text: w;
-                    color: root.pal.muted;
-                    font-size: 10.5px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                for d[i] in root.week-days: Rectangle {
-                    x: 8px + i * parent.cw + (parent.cw - 24px) / 2;
-                    y: 44px;
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 12px;
-                    background: d.today ? root.pal.accent : transparent;
-                    Text {
-                        text: d.day;
-                        color: d.today ? root.pal.on-tile : root.pal.text;
-                        font-size: 11.5px;
-                        font-weight: d.today ? 800 : 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+            if root.tiles && root.view == 0 && root.show-cal: Rectangle {
+                border-radius: 16px;
+                background: root.pal.card;
+                height: calcol.preferred-height;
+                calcol := VerticalLayout {
+                    padding: 12px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    Rectangle {
+                        height: 16px;
+                        Text { x: 0; text: "Today"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+                        Rectangle {
+                            x: parent.width - 18px;
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 6px;
+                            background: exta.has-hover ? #ffffff1a : transparent;
+                            Path {
+                                width: 11px;
+                                height: 11px;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                stroke: root.pal.muted;
+                                stroke-width: 1.5px;
+                                commands: "M 9.5 2 L 14 2 L 14 6.5 M 14 2 L 9 7 M 6.5 14 L 2 14 L 2 9.5 M 2 14 L 7 9";
+                            }
+                            exta := TouchArea { mouse-cursor: pointer; clicked => { root.view = 6; } }
+                        }
+                    }
+                    // the week: names and dates in columns, today lifted
+                    Rectangle {
+                        height: 50px;
+                        property <length> cw: self.width / 7;
+                        for d[i] in root.week-days: Rectangle {
+                            x: i * parent.cw;
+                            width: parent.cw;
+                            height: 50px;
+                            border-radius: 12px;
+                            background: d.today ? #ffffff14 : wkta.has-hover ? #ffffff0a : transparent;
+                            Text {
+                                y: 5px;
+                                width: parent.width;
+                                text: i < root.cal-weekdays-short.length ? root.cal-weekdays-short[i] : "";
+                                color: d.today ? root.pal.text : root.pal.muted;
+                                font-size: 10.5px;
+                                font-weight: 650;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle {
+                                x: (parent.width - 24px) / 2;
+                                y: 21px;
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 12px;
+                                background: d.today ? root.pal.accent : transparent;
+                                Text {
+                                    text: d.day;
+                                    color: d.today ? root.pal.on-tile : root.pal.text;
+                                    font-size: 13px;
+                                    font-weight: 750;
+                                }
+                            }
+                            wkta := TouchArea { clicked => { root.view = 6; } }
+                        }
+                    }
+                    for a in root.today-items: HorizontalLayout {
+                        height: 18px;
+                        spacing: 8px;
+                        Text { text: a.when; color: a.now ? root.pal.accent : root.pal.muted; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: a.title; color: root.pal.text; font-size: 12px; font-weight: 650; overflow: elide; vertical-alignment: center; }
+                    }
+                    if root.today-items.length == 0: Text {
+                        text: "Nothing planned today.";
+                        color: root.pal.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 9px;
+                        background: #ffffff0c;
+                        quick-in := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            single-line: true;
+                            color: root.pal.text;
+                            font-size: 12px;
+                            accepted => {
+                                if (self.text != "") {
+                                    root.cal-add-event(self.text);
+                                    self.text = "";
+                                }
+                            }
+                        }
+                        if quick-in.text == "": Text {
+                            x: 10px;
+                            text: "Add to today: Dentist 3pm, or a thing to do";
+                            color: root.pal.muted.with-alpha(0.7);
+                            font-size: 12px;
+                        }
+                        TouchArea {
+                            visible: !quick-in.has-focus;
+                            clicked => {
+                                root.todo-typing = true;
+                                quick-in.focus();
+                            }
+                        }
                     }
                 }
             }
@@ -820,18 +1067,91 @@ export component HomePanel inherits Rectangle {
                     font-weight: 600;
                     wrap: word-wrap;
                 }
-                // its own view: everything, in rows
-                if root.view == 3 && root.stash.length > 0: Rectangle {
-                    property <length> cw: (self.width - 3 * 8px) / 4;
-                    height: ceil(root.stash.length / 4) * 86px;
-                    for s[k] in root.stash: StashTile {
-                        x: mod(k, 4) * (parent.cw + 8px);
-                        y: floor(k / 4) * 86px;
-                        width: parent.cw;
-                        pal: root.pal;
-                        it: s;
-                        use => { root.stash-use(k); }
-                        remove => { root.stash-remove(k); }
+                // its own view: a list, filtered by kind
+                if root.view == 3 && root.stash.length > 0: HorizontalLayout {
+                    height: 28px;
+                    spacing: 4px;
+                    alignment: start;
+                    Rectangle {
+                        width: chips.preferred-width + 6px;
+                        border-radius: 10px;
+                        background: #00000030;
+                        chips := HorizontalLayout {
+                            x: 3px;
+                            padding-top: 3px;
+                            padding-bottom: 3px;
+                            spacing: 2px;
+                            for c[ci] in ["All", "Text", "Files", "Codes"]: Rectangle {
+                                width: ct.preferred-width + 22px;
+                                border-radius: 8px;
+                                background: root.stash-filter == ci ? #ffffff22 : sfta.has-hover ? #ffffff0e : transparent;
+                                animate background { duration: 140ms; }
+                                ct := Text { text: c; color: root.stash-filter == ci ? root.pal.text : root.pal.muted; font-size: 12px; font-weight: 700; }
+                                sfta := TouchArea { mouse-cursor: pointer; clicked => { root.stash-filter = ci; } }
+                            }
+                        }
+                    }
+                }
+                if root.view == 3: VerticalLayout {
+                    spacing: 2px;
+                    for s[k] in root.stash: Rectangle {
+                        property <bool> shown: root.stash-filter == 0
+                            || (root.stash-filter == 1 && (s.kind == 0 || s.kind == 3))
+                            || (root.stash-filter == 2 && (s.kind == 1 || s.kind == 2))
+                            || (root.stash-filter == 3 && s.kind == 4);
+                        height: self.shown ? 48px : 0px;
+                        visible: self.shown;
+                        border-radius: 12px;
+                        background: srta.has-hover ? #ffffff10 : transparent;
+                        animate background { duration: 120ms; }
+                        srta := TouchArea { mouse-cursor: pointer; clicked => { root.stash-use(k); } }
+                        Rectangle {
+                            x: 6px;
+                            y: 6px;
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 8px;
+                            clip: true;
+                            background: s.kind == 4 ? root.pal.accent-soft : #ffffff12;
+                            if s.has-image: Image { width: parent.width; height: parent.height; source: s.image; image-fit: cover; }
+                            if !s.has-image && s.kind != 4: Icon {
+                                name: s.kind == 2 ? "file" : s.kind == 3 ? "bell" : "text";
+                                tint: root.pal.muted;
+                            }
+                            if s.kind == 4: Icon { name: "lock"; tint: root.pal.text; }
+                        }
+                        Text {
+                            x: 52px;
+                            y: 7px;
+                            width: parent.width - 52px - 40px;
+                            text: s.kind == 4 ? s.title + "  ·  click to copy" : s.title;
+                            color: root.pal.text;
+                            font-size: 13px;
+                            font-weight: 750;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 52px;
+                            y: 26px;
+                            width: parent.width - 52px - 40px;
+                            text: s.sub;
+                            color: root.pal.muted;
+                            font-size: 11.5px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Rectangle {
+                            opacity: srta.has-hover || srx.has-hover ? 1 : 0;
+                            animate opacity { duration: 120ms; }
+                            x: parent.width - 32px;
+                            y: (parent.height - 22px) / 2;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: srx.has-hover ? #ff6b6bc0 : #ffffff1a;
+                            Icon { name: "close"; tint: root.pal.text; width: 9px; height: 9px; }
+                            srx := TouchArea { clicked => { root.stash-remove(k); } }
+                        }
                     }
                 }
                 if root.view != 3 && root.stash.length > 0: Flickable {
@@ -993,6 +1313,175 @@ export component HomePanel inherits Rectangle {
                         color: root.pal.muted;
                         font-size: 12px;
                         font-weight: 600;
+                    }
+                }
+            }
+
+            // ---- weather (from the chip in the header) ----
+            if root.view == 7: VerticalLayout {
+                spacing: 10px;
+                // now
+                Rectangle {
+                    height: 126px;
+                    border-radius: 18px;
+                    clip: true;
+                    background: root.wx.day ? @linear-gradient(160deg, #3d6fb6 0%, #6fa3d9 100%) : @linear-gradient(160deg, #1c2350 0%, #2e3a7a 100%);
+                    for k in (root.wx.day ? 0 : 14): Rectangle {
+                        x: mod(k * 53, 290) * 1px + 20px;
+                        y: mod(k * 37, 100) * 1px + 8px;
+                        width: mod(k, 3) == 0 ? 2px : 1.5px;
+                        height: self.width;
+                        border-radius: 1px;
+                        background: #ffffffa0;
+                    }
+                    HorizontalLayout {
+                        x: 12px;
+                        y: 12px;
+                        height: 18px;
+                        spacing: 4px;
+                        Path {
+                            width: 12px;
+                            height: 18px;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            stroke: white;
+                            stroke-width: 2px;
+                            commands: "M 10 3 L 5 8 L 10 13";
+                        }
+                        Text { text: root.wx.town; color: white; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    TouchArea {
+                        x: 0;
+                        y: 0;
+                        width: 160px;
+                        height: 40px;
+                        mouse-cursor: pointer;
+                        clicked => { root.view = 0; }
+                    }
+                    Text { x: 14px; y: 28px; text: root.wx.temp; color: white; font-size: 46px; font-weight: 500; }
+                    Text { x: 14px; y: 84px; text: root.wx.words; color: white; font-size: 14px; font-weight: 750; }
+                    Text { x: 14px; y: 103px; text: root.wx.line; color: #ffffffc8; font-size: 11.5px; font-weight: 600; }
+                    WeatherIcon {
+                        x: parent.width - 96px;
+                        y: 20px;
+                        width: 76px;
+                        height: 76px;
+                        sky: root.wx.sky;
+                        day: root.wx.day;
+                        tint: white;
+                    }
+                }
+                // the next hours
+                if root.wx-hours.length > 1: Rectangle {
+                    height: 108px;
+                    border-radius: 16px;
+                    background: root.pal.card;
+                    property <length> cw: (self.width - 16px) / root.wx-hours.length;
+                    Path {
+                        x: 8px;
+                        y: 0;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        viewbox-width: self.width / 1px;
+                        viewbox-height: self.height / 1px;
+                        stroke: white;
+                        stroke-width: 1.5px;
+                        fill: transparent;
+                        commands: root.hours-line(self.width / 1px, parent.cw / 1px);
+                    }
+                    for h[i] in root.wx-hours: Rectangle {
+                        x: 8px + i * parent.cw;
+                        width: parent.cw;
+                        Text { y: 8px; width: parent.width; text: h.temp; color: root.pal.text; font-size: 12.5px; font-weight: 750; horizontal-alignment: center; }
+                        Rectangle {
+                            x: (parent.width - 6px) / 2;
+                            y: 34px + (1 - h.y) * 24px - 3px;
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: white;
+                        }
+                        WeatherIcon { x: (parent.width - 16px) / 2; y: 68px; sky: h.sky; day: h.day; tint: root.pal.text; }
+                        Text { y: 88px; width: parent.width; text: h.label; color: root.pal.muted; font-size: 11px; font-weight: 650; horizontal-alignment: center; }
+                    }
+                }
+                // details, two rows of four
+                for row in [0, 1]: HorizontalLayout {
+                    height: 66px;
+                    spacing: 8px;
+                    for k in 4: Rectangle {
+                        property <int> n: row * 4 + k;
+                        border-radius: 14px;
+                        background: root.pal.card;
+                        Text {
+                            x: 10px;
+                            y: 8px;
+                            text: ["Wind", "Humidity", "UV index", "Rain today", "Visibility", "Pressure", "Cloud", "Sun"][parent.n];
+                            color: root.pal.muted;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 22px;
+                            text: [root.wx.wind, root.wx.humidity, root.wx.uv, root.wx.rain, root.wx.visibility, root.wx.pressure, root.wx.cloud, root.wx.sun][parent.n];
+                            color: root.pal.text;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 46px;
+                            width: parent.width - 14px;
+                            text: [root.wx.wind-sub, root.wx.humidity-sub, root.wx.uv-sub, root.wx.rain-sub, root.wx.visibility-sub, root.wx.pressure-sub, root.wx.cloud-sub, root.wx.sun-sub][parent.n];
+                            color: root.pal.muted;
+                            font-size: 10px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                    }
+                }
+                // the week
+                if root.wx-days.length > 0: Rectangle {
+                    border-radius: 16px;
+                    background: root.pal.card;
+                    height: wd.preferred-height;
+                    wd := VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        for d in root.wx-days: Rectangle {
+                            height: 26px;
+                            Text { x: 0; width: 52px; text: d.name; color: root.pal.text; font-size: 12.5px; font-weight: 750; vertical-alignment: center; height: parent.height; }
+                            WeatherIcon { x: 56px; y: 5px; sky: d.sky; day: true; tint: root.pal.text; }
+                            Text { x: 78px; width: 34px; height: parent.height; text: d.rain; color: #6fb6ff; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                            Text { x: 114px; width: 30px; height: parent.height; text: d.lo; color: root.pal.muted; font-size: 12px; font-weight: 650; vertical-alignment: center; horizontal-alignment: right; }
+                            Rectangle {
+                                x: 152px;
+                                y: (parent.height - 5px) / 2;
+                                width: parent.width - 152px - 40px;
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: #ffffff14;
+                                Rectangle {
+                                    x: parent.width * d.a;
+                                    width: max(6px, parent.width * (d.b - d.a));
+                                    height: parent.height;
+                                    border-radius: 2.5px;
+                                    background: @linear-gradient(90deg, #7fd3f2 0%, #f6c445 60%, #ff9f43 100%);
+                                }
+                                if d.now >= 0: Rectangle {
+                                    x: parent.width * d.now - 5px;
+                                    y: -3px;
+                                    width: 11px;
+                                    height: 11px;
+                                    border-radius: 5.5px;
+                                    background: white;
+                                    border-width: 2px;
+                                    border-color: #00000060;
+                                }
+                            }
+                            Text { x: parent.width - 32px; width: 32px; height: parent.height; text: d.hi; color: root.pal.text; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-alignment: right; }
+                        }
                     }
                 }
             }
@@ -1249,67 +1738,6 @@ export component HomePanel inherits Rectangle {
                 }
             }
 
-            // ---- background: the apps' tray icons ----
-            if root.view == 0 && root.tray.length > 0: bgc := Card {
-                property <int> per-row: max(1, floor((self.width - 16px) / 34px));
-                property <int> hot: -1;
-                base: root.pal.card;
-                height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
-                Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }
-                Text { x: 30px; y: 9px; text: "Background"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
-                if bgc.hot >= 0: Text {
-                    x: 110px;
-                    y: 9px;
-                    width: parent.width - 122px;
-                    horizontal-alignment: TextHorizontalAlignment.right;
-                    text: root.tray[bgc.hot].tip;
-                    color: root.pal.text;
-                    font-size: 11.5px;
-                    font-weight: 650;
-                    overflow: elide;
-                }
-                for t[i] in root.tray: Rectangle {
-                    x: 8px + mod(i, bgc.per-row) * 34px;
-                    y: 32px + floor(i / bgc.per-row) * 34px;
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 9px;
-                    background: tta.has-hover ? #ffffff1a : transparent;
-                    animate background { duration: 100ms; }
-                    if t.has-icon: Image {
-                        width: 18px;
-                        height: 18px;
-                        source: t.icon;
-                        image-fit: contain;
-                    }
-                    if !t.has-icon: Rectangle {
-                        width: 16px;
-                        height: 16px;
-                        border-radius: 4px;
-                        background: root.pal.accent-soft;
-                    }
-                    tta := TouchArea {
-                        changed has-hover => {
-                            if (self.has-hover) {
-                                bgc.hot = i;
-                            } else if (bgc.hot == i) {
-                                bgc.hot = -1;
-                            }
-                        }
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                                root.tray-click(i, "right", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                            }
-                        }
-                        clicked => {
-                            root.tray-click(i, "left", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                        double-clicked => {
-                            root.tray-click(i, "double", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                        }
-                    }
-                }
-            }
 
             if root.view != 0: HorizontalLayout {
                 height: 26px;

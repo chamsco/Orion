@@ -32,6 +32,8 @@ pub enum Kind {
     File,
     /// A notification you kept.
     Note,
+    /// A one-time code found in a notification.
+    Code,
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +74,8 @@ pub enum Command {
     /// Put an item back on the clipboard (text, picture) or open it (file).
     Use(u64),
     Keep { title: String, body: String, app: String },
+    /// A one-time code from a notification (`app` sent it).
+    Code { code: String, app: String },
     /// Put some text on the clipboard.
     Copy(String),
 }
@@ -121,7 +125,7 @@ impl Shared {
         let mut st = self.state.lock().unwrap();
         // Same text or same file again: move it to the front instead.
         if let Some(pos) = st.items.iter().position(|x| {
-            x.kind == e.kind && ((e.kind == Kind::Text && x.text == e.text) || (e.kind == Kind::File && x.path == e.path))
+            x.kind == e.kind && (((e.kind == Kind::Text || e.kind == Kind::Code) && x.text == e.text) || (e.kind == Kind::File && x.path == e.path))
         }) {
             let old = st.items.remove(pos);
             e.id = old.id;
@@ -608,7 +612,7 @@ fn command(s: &Shared, c: Command) {
             let e = s.state.lock().unwrap().items.iter().find(|e| e.id == id).cloned();
             let Some(e) = e else { return };
             match e.kind {
-                Kind::Text | Kind::Note => write_clipboard(s, Some(&e.text), None),
+                Kind::Text | Kind::Note | Kind::Code => write_clipboard(s, Some(&e.text), None),
                 Kind::Image => write_clipboard(s, None, e.path.as_deref()),
                 Kind::File => {
                     if let Some(p) = &e.path {
@@ -616,6 +620,9 @@ fn command(s: &Shared, c: Command) {
                     }
                 }
             }
+        }
+        Command::Code { code, app } => {
+            s.push(Entry { id: s.new_id(), kind: Kind::Code, title: code.clone(), sub: app, text: code, path: None, time: now_secs(), thumb: None });
         }
         Command::Keep { title, body, app } => {
             let text = if body.is_empty() { title.clone() } else { format!("{title}\n{body}") };

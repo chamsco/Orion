@@ -27,6 +27,56 @@ pub struct Weather {
     pub temp: i32,
     pub sky: Sky,
     pub is_day: bool,
+    /// WMO weather code, for the words ("Partly cloudy")
+    pub code: i32,
+    pub feels: i32,
+    pub humidity: i32,
+    pub dew: i32,
+    pub wind: i32,
+    pub wind_dir: i32,
+    pub gusts: i32,
+    pub pressure: i32,
+    pub cloud: i32,
+    /// km
+    pub visibility: f32,
+    pub uv: f32,
+    /// the next hours: (hour 0-23, temp, sky, is_day)
+    pub hours: Vec<(u32, i32, Sky, bool)>,
+    /// the next days: (weekday 0 = Monday, min, max, sky, rain chance %)
+    pub days: Vec<(u32, i32, i32, Sky, i32)>,
+    pub rain_chance: i32,
+    /// mm today
+    pub rain_today: f32,
+    /// "08:34"
+    pub sunrise: String,
+    pub sunset: String,
+}
+
+/// Words for a WMO code.
+pub fn words_of(code: i32) -> &'static str {
+    match code {
+        0 => "Clear",
+        1 => "Mostly clear",
+        2 => "Partly cloudy",
+        3 => "Overcast",
+        45 | 48 => "Fog",
+        51 | 53 | 55 => "Drizzle",
+        56 | 57 => "Freezing drizzle",
+        61 => "Light rain",
+        63 => "Rain",
+        65 => "Heavy rain",
+        66 | 67 => "Freezing rain",
+        71 => "Light snow",
+        73 => "Snow",
+        75 => "Heavy snow",
+        77 => "Snow grains",
+        80 | 81 => "Showers",
+        82 => "Heavy showers",
+        85 | 86 => "Snow showers",
+        95 => "Thunderstorm",
+        96 | 99 => "Thunderstorm with hail",
+        _ => "Cloudy",
+    }
 }
 
 /// Shared between UI and worker: the UI writes the wanted town, the worker
@@ -86,12 +136,114 @@ struct Place {
 #[derive(Deserialize)]
 struct Forecast {
     current: Current,
+    #[serde(default)]
+    hourly: Option<Hourly>,
+    #[serde(default)]
+    daily: Option<Daily>,
 }
 #[derive(Deserialize)]
 struct Current {
     temperature_2m: f64,
     weather_code: i32,
     is_day: i32,
+    #[serde(default)]
+    apparent_temperature: f64,
+    #[serde(default)]
+    relative_humidity_2m: f64,
+    #[serde(default)]
+    dew_point_2m: f64,
+    #[serde(default)]
+    wind_speed_10m: f64,
+    #[serde(default)]
+    wind_direction_10m: f64,
+    #[serde(default)]
+    wind_gusts_10m: f64,
+    #[serde(default)]
+    pressure_msl: f64,
+    #[serde(default)]
+    cloud_cover: f64,
+    #[serde(default)]
+    visibility: f64,
+    #[serde(default)]
+    uv_index: f64,
+}
+#[derive(Deserialize, Default)]
+struct Hourly {
+    time: Vec<String>,
+    temperature_2m: Vec<f64>,
+    weather_code: Vec<i32>,
+    is_day: Vec<i32>,
+}
+#[derive(Deserialize, Default)]
+struct Daily {
+    time: Vec<String>,
+    weather_code: Vec<i32>,
+    temperature_2m_max: Vec<f64>,
+    temperature_2m_min: Vec<f64>,
+    #[serde(default)]
+    precipitation_probability_max: Vec<Option<f64>>,
+    #[serde(default)]
+    precipitation_sum: Vec<Option<f64>>,
+    #[serde(default)]
+    sunrise: Vec<String>,
+    #[serde(default)]
+    sunset: Vec<String>,
+}
+
+/// "2026-12-11T18:00" -> 18
+fn hour_of(t: &str) -> u32 {
+    t.split('T').nth(1).and_then(|h| h.get(..2)).and_then(|h| h.parse().ok()).unwrap_or(0)
+}
+
+/// "2026-12-11" -> weekday, Monday = 0
+fn weekday_of(d: &str) -> u32 {
+    use chrono::Datelike;
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map(|d| d.weekday().num_days_from_monday()).unwrap_or(0)
+}
+
+fn build(town: &str, fc: Forecast) -> Weather {
+    let c = &fc.current;
+    let mut w = Weather {
+        town: town.to_string(),
+        temp: c.temperature_2m.round() as i32,
+        sky: sky_of(c.weather_code),
+        is_day: c.is_day != 0,
+        code: c.weather_code,
+        feels: c.apparent_temperature.round() as i32,
+        humidity: c.relative_humidity_2m.round() as i32,
+        dew: c.dew_point_2m.round() as i32,
+        wind: c.wind_speed_10m.round() as i32,
+        wind_dir: c.wind_direction_10m.round() as i32,
+        gusts: c.wind_gusts_10m.round() as i32,
+        pressure: c.pressure_msl.round() as i32,
+        cloud: c.cloud_cover.round() as i32,
+        visibility: (c.visibility / 1000.0) as f32,
+        uv: c.uv_index as f32,
+        ..Default::default()
+    };
+    if let Some(h) = &fc.hourly {
+        // every other hour, from now, six of them
+        w.hours = (0..h.time.len().min(h.temperature_2m.len()).min(h.weather_code.len()))
+            .step_by(2)
+            .take(6)
+            .map(|i| (hour_of(&h.time[i]), h.temperature_2m[i].round() as i32, sky_of(h.weather_code[i]), h.is_day.get(i).copied().unwrap_or(1) != 0))
+            .collect();
+    }
+    if let Some(d) = &fc.daily {
+        let n = d.time.len().min(d.weather_code.len()).min(d.temperature_2m_max.len()).min(d.temperature_2m_min.len());
+        w.days = (0..n)
+            .map(|i| {
+                let p = d.precipitation_probability_max.get(i).copied().flatten().unwrap_or(0.0);
+                (weekday_of(&d.time[i]), d.temperature_2m_min[i].round() as i32, d.temperature_2m_max[i].round() as i32, sky_of(d.weather_code[i]), p.round() as i32)
+            })
+            .collect();
+        w.rain_chance = w.days.first().map(|x| x.4).unwrap_or(0);
+        w.rain_today = d.precipitation_sum.first().copied().flatten().unwrap_or(0.0) as f32;
+        let hm = |t: Option<&String>| t.and_then(|t| t.split('T').nth(1)).unwrap_or("").to_string();
+        w.sunrise = hm(d.sunrise.first());
+        w.sunset = hm(d.sunset.first());
+    }
+    w
 }
 
 fn worker(st: Arc<Mutex<State>>) {
@@ -144,18 +296,17 @@ fn worker(st: Arc<Mutex<State>>) {
         let Some((_, p)) = &place else { continue };
         let unit = if f { "&temperature_unit=fahrenheit" } else { "" };
         let url = format!(
-            "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,weather_code,is_day{unit}",
+            "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}\
+             &current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,visibility,uv_index\
+             &hourly=temperature_2m,weather_code,is_day&forecast_hours=12\
+             &daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset\
+             &forecast_days=7&timezone=auto{unit}",
             p.latitude, p.longitude
         );
         match get(&url).map(|s| serde_json::from_str::<Forecast>(&s)) {
             Ok(Ok(fc)) => {
-                let w = Weather {
-                    town: p.name.clone(),
-                    temp: fc.current.temperature_2m.round() as i32,
-                    sky: sky_of(fc.current.weather_code),
-                    is_day: fc.current.is_day != 0,
-                };
-                tracing::info!("weather: {w:?}");
+                let w = build(&p.name, fc);
+                tracing::info!("weather: {} {}° {}", w.town, w.temp, words_of(w.code));
                 st.lock().unwrap().current = Some(w);
             }
             Ok(Err(e)) => {

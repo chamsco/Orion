@@ -8,9 +8,9 @@ const ACCENTS: [&str; 7] = ["#8ab4ff", "#c4a1ff", "#ff9ec7", "#ff9f6e", "#f5d76e
 const APPS_MAX: [u32; 5] = [6, 8, 10, 14, 0];
 /// Words that find each page, in page order (General, Islands, Appearance,
 /// Home panel, Search, Games, About, Notifications, Privacy, Shortcuts).
-const PAGE_NAMES: [&str; 10] = ["general", "islands", "appearance", "home panel", "search", "games", "about", "notifications", "privacy", "shortcuts"];
-const PAGE_WORDS: [&str; 10] = [
-    "general start windows sign in name greeting taskbar hide replace reserve maximised orion start key alt tab switcher",
+const PAGE_NAMES: [&str; 14] = ["general", "islands", "appearance", "home panel", "search", "games", "about", "notifications", "privacy", "shortcuts", "ai chat", "widgets", "sound and music", "windows"];
+const PAGE_WORDS: [&str; 14] = [
+    "general start windows sign in name greeting help restore defaults reset replay start-up startup animation",
     "islands peek hover background tray icons memory ram wallpaper pill apps shown recent quick slow delay",
     "appearance colours colors wallpaper accent theme tint clock hours 12 24 seconds time spacing gap space animation start-up startup",
     "home panel layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
@@ -20,6 +20,10 @@ const PAGE_WORDS: [&str; 10] = [
     "notifications do not disturb dnd quiet alerts screenshot download how long seconds",
     "privacy online data weather calendar ical updates github search stash clear",
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
+    "ai chat claude chatgpt anthropic openai api key gpt assistant",
+    "widgets pills gallery processor cpu clocks crypto coins news",
+    "sound music lyrics synced lrclib now playing media song",
+    "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
 const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
 const ENGINES: [&str; 4] = ["google", "duckduckgo", "bing", "brave"];
@@ -85,6 +89,9 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
     ui.set_auto_update(cfg.shell.auto_update);
+    ui.set_lyrics(cfg.panel.lyrics);
+    ui.set_has_anthropic(keys::has("anthropic"));
+    ui.set_has_openai(keys::has("openai"));
     let a = &cfg.appearance;
     ui.set_clock_hours(match a.clock_hours.as_str() { "12" => 1, "24" => 2, _ => 0 });
     ui.set_clock_seconds(a.clock_seconds);
@@ -127,6 +134,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
     c.shell.auto_update = ui.get_auto_update();
+    c.panel.lyrics = ui.get_lyrics();
     c.appearance.clock_hours = ["auto", "12", "24"][ui.get_clock_hours().clamp(0, 2) as usize].into();
     c.appearance.clock_seconds = ui.get_clock_seconds();
     c.appearance.spacing = ["tight", "normal", "roomy"][ui.get_spacing().clamp(0, 2) as usize].into();
@@ -264,6 +272,46 @@ pub(super) fn open(app: &mut App, page: i32) {
                 let _ = app.upd_tx.send(());
             });
         });
+        let s = ui.as_weak();
+        let w = me.clone();
+        ui.on_key_set(move |service, key| {
+            let Some(s) = s.upgrade() else { return };
+            if !keys::set(&service, &key) {
+                tracing::warn!("could not save the {service} key");
+            }
+            s.set_has_anthropic(keys::has("anthropic"));
+            s.set_has_openai(keys::has("openai"));
+            with_app(&w, |app| {
+                let ready = keys::has("anthropic") || keys::has("openai");
+                for b in &app.bars {
+                    b.ui.set_ai_ready(ready);
+                }
+            });
+        });
+        let s = ui.as_weak();
+        let w = me.clone();
+        ui.on_restore_defaults(move || {
+            let Some(s) = s.upgrade() else { return };
+            with_app(&w, |app| {
+                let mut new = Config::default();
+                // what you made, not settings: keep it
+                new.calendar.links = app.cfg.calendar.links.clone();
+                new.appearance.wallpapers = app.cfg.appearance.wallpapers.clone();
+                new.apps.pinned = app.cfg.apps.pinned.clone();
+                apply_new_config(app, new);
+                save_config(app);
+                fill(&s, &app.cfg);
+            });
+        });
+        let w = me.clone();
+        ui.on_replay_startup(move || {
+            with_app(&w, |app| {
+                close(app);
+                for b in &app.bars {
+                    b.ui.invoke_replay_startup();
+                }
+            });
+        });
         let w = me.clone();
         ui.on_stash_clear(move || {
             with_app(&w, |app| app.stash.send(stash::Command::Clear));
@@ -321,8 +369,11 @@ pub(super) fn open(app: &mut App, page: i32) {
     let Some(ui) = app.settings.as_ref() else { return };
     ui.set_shown(true);
     let _ = ui.show();
-    // Bring it in front of whatever has the keyboard.
+    // Above every app, and in front of whatever has the keyboard.
     ui.window().with_winit_window(|w| w.focus_window());
+    if let Some(h) = window_hwnd(ui.window()) {
+        overlay::float_on_top(h);
+    }
 }
 
 pub(super) fn theme(ui: &SettingsWindow, app: &App) {

@@ -116,7 +116,7 @@ fn main() {
             has_logo: false,
         },
     ];
-    ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(notifs.iter().take(2).cloned().collect::<Vec<_>>())));
+    ui.set_notifs_top(slint::ModelRc::new(slint::VecModel::from(notifs.iter().take(3).cloned().collect::<Vec<_>>())));
     ui.set_notifs(slint::ModelRc::new(slint::VecModel::from(notifs)));
     {
         let u = ui.as_weak();
@@ -214,12 +214,12 @@ fn main() {
 
     // start-up: the islands bubble out of the pill
     snap("boot-0");
-    for ms in [360, 80, 80, 80, 80, 80, 80, 80, 80, 80, 100, 120, 160, 300] {
+    for ms in [150, 120, 120, 150, 200, 250, 300, 250, 300, 250, 120, 120, 120, 120, 120, 120, 120, 120, 140, 160, 200, 300, 500] {
         advance(ms);
         let n = format!("boot-{}", t.get().as_millis());
         snap(&n);
     }
-    advance(1000);
+    advance(1500);
     snap("idle");
     let hits = ui.get_hit_rects();
     for r in hits.iter() {
@@ -274,11 +274,15 @@ fn main() {
 
     // home panel lists
     ui.set_stash(slint::ModelRc::new(slint::VecModel::from(vec![
-        StashItem { kind: 1, title: "1920 × 1080".into(), sub: "Screenshot".into(), image: solid(84, 60, [120, 160, 220, 255]), has_image: true },
+        StashItem { kind: 4, title: "482913".into(), sub: "Google".into(), image: Image::default(), has_image: false },
+        StashItem { kind: 1, title: "Screenshot 2026-12-11 181624.png".into(), sub: "199 KB · Screenshot".into(), image: solid(84, 60, [120, 160, 220, 255]), has_image: true },
         StashItem { kind: 0, title: "https://github.com/chamsco/Orion/pull/1".into(), sub: "Copied".into(), image: Image::default(), has_image: false },
         StashItem { kind: 2, title: "orion-v4-win64.zip".into(), sub: "Downloads".into(), image: Image::default(), has_image: false },
         StashItem { kind: 3, title: "Package delivered".into(), sub: "Mail".into(), image: Image::default(), has_image: false },
     ])));
+    ui.set_lyric_a("Was so good, so good, so good".into());
+    ui.set_lyric_b("So good".into());
+    ui.set_lyric_c("Let me show you where ya went wrong".into());
     ui.set_todos(slint::ModelRc::new(slint::VecModel::from(vec![
         TodoItem { text: "Test Orion v5 on both screens".into(), done: false },
         TodoItem { text: "Send the Alt+Tab recording".into(), done: false },
@@ -391,6 +395,34 @@ fn main() {
     snap("warm-stash");
     advance(1200);
     snap("open-tiles-stash");
+    // weather view
+    ui.set_wx(WxNow {
+        town: "Puteaux".into(), temp: "8°".into(), words: "Partly cloudy".into(), line: "Feels like 5°  ·  H 11°  L 4°".into(),
+        sky: 1, day: false, wind: "7 km/h".into(), wind_sub: "N · gusts 21".into(), wind_deg: 0.0,
+        humidity: "70%".into(), humidity_sub: "Dew point 3°".into(), uv: "0".into(), uv_sub: "Low".into(), uv_frac: 0.0,
+        rain: "85%".into(), rain_sub: "0.5 mm expected".into(), visibility: "39 km".into(), visibility_sub: "Clear view".into(),
+        pressure: "1021 hPa".into(), pressure_sub: "High, settled".into(), cloud: "96%".into(), cloud_sub: "Overcast".into(),
+        sun: "08:34".into(), sun_sub: "Rises".into(), sun_frac: 0.0,
+    });
+    let hrs = [("Now", 8, 4), ("20h", 7, 1), ("22h", 5, 0), ("0h", 4, 0), ("2h", 3, 0), ("4h", 2, 0)];
+    ui.set_wx_hours(slint::ModelRc::new(slint::VecModel::from(
+        hrs.iter().map(|(l, t, k)| WxHour { label: (*l).into(), temp: format!("{t}°").into(), y: (*t - 2) as f32 / 6.0, sky: *k, day: false }).collect::<Vec<_>>(),
+    )));
+    let dys = [("Today", 4, 4, 11, 85), ("sam.", 4, 1, 9, 35), ("dim.", 4, 7, 12, 48), ("lun.", 4, 7, 13, 30), ("mar.", 1, 9, 12, 0), ("mer.", 4, 8, 9, 0), ("jeu.", 4, 6, 9, 50)];
+    ui.set_wx_days(slint::ModelRc::new(slint::VecModel::from(
+        dys.iter().enumerate().map(|(i, (n, k, lo, hi, r))| WxDay {
+            name: (*n).into(), sky: *k, rain: if *r >= 20 { format!("{r}%").into() } else { "".into() },
+            lo: format!("{lo}°").into(), hi: format!("{hi}°").into(), a: (*lo - 1) as f32 / 12.0, b: (*hi - 1) as f32 / 12.0,
+            now: if i == 0 { 0.58 } else { -1.0 },
+        }).collect::<Vec<_>>(),
+    )));
+    ui.set_panel_view(7);
+    snap("warm-weather");
+    advance(1200);
+    snap("open-weather");
+    println!("weather h = {:?}", ui.get_hit_rects().row_data(2).map(|r| r.h));
+    ui.set_panel_view(0);
+    advance(300);
     ui.set_home_tiles(false);
     snap("warm-list");
     advance(300);
@@ -749,7 +781,7 @@ fn render_settings(
     ui.set_auto_update(true);
     ui.set_startup_animation(true);
     ui.set_stash_alerts(true);
-    for page in 0..10 {
+    for page in 0..14 {
         ui.set_page(page);
         for _ in 0..4 {
             t.set(t.get() + Duration::from_millis(300));

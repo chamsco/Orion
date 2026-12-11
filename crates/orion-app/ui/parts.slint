@@ -140,6 +140,7 @@ export global Icons {
         if (name == "mic-off") { return "M 6 3.2 A 2 2 0 0 1 10 3.2 L 10 7.8 A 2 2 0 0 1 6 7.8 Z M 3.6 7.4 A 4.4 4.4 0 0 0 12.4 7.4 M 8 11.8 L 8 14.2 M 2.5 2.5 L 13.5 13.5"; }
         if (name == "snip") { return "M 2 5.2 L 2 2 L 5.2 2 M 10.8 2 L 14 2 L 14 5.2 M 14 10.8 L 14 14 L 10.8 14 M 5.2 14 L 2 14 L 2 10.8 M 6 8 A 2 2 0 1 0 10 8 A 2 2 0 1 0 6 8"; }
         if (name == "headphones") { return "M 2.6 11 L 2.6 8.2 A 5.4 5.4 0 0 1 13.4 8.2 L 13.4 11 M 2.6 9.8 L 5.2 9.8 L 5.2 14 L 2.6 14 Z M 13.4 9.8 L 10.8 9.8 L 10.8 14 L 13.4 14 Z"; }
+        if (name == "chat") { return "M 2.5 3.5 A 1.5 1.5 0 0 1 4 2 L 12 2 A 1.5 1.5 0 0 1 13.5 3.5 L 13.5 9.5 A 1.5 1.5 0 0 1 12 11 L 7 11 L 4 13.8 L 4 11 A 1.5 1.5 0 0 1 2.5 9.5 Z M 5.5 6.5 L 5.6 6.5 M 8 6.5 L 8.1 6.5 M 10.5 6.5 L 10.6 6.5"; }
         if (name == "wifi") { return "M 1.2 6 A 10 10 0 0 1 14.8 6 M 3.4 8.6 A 6.8 6.8 0 0 1 12.6 8.6 M 5.6 11.1 A 3.6 3.6 0 0 1 10.4 11.1 M 7.6 13.6 L 8.4 13.6"; }
         if (name == "lock") { return "M 3.8 7.4 L 12.2 7.4 L 12.2 14 L 3.8 14 Z M 5.7 7.4 L 5.7 5 A 2.3 2.3 0 0 1 10.3 5 L 10.3 7.4"; }
         if (name == "restart") { return "M 13 8.4 A 5 5 0 1 1 11.3 4.6 M 12 1.6 L 12 4.9 L 8.7 4.9"; }
@@ -188,8 +189,8 @@ export component WeatherIcon inherits Rectangle {
     if root.sky <= 1: Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        width: 16px;
-        height: 16px;
+        width: root.width;
+        height: root.height;
         fill: root.day ? root.sun : root.tint;
         commands: root.day
             ? (root.sky == 0 ? "M 4.5 8 A 3.5 3.5 0 1 0 11.5 8 A 3.5 3.5 0 1 0 4.5 8 Z" : "M 7 6 A 3 3 0 1 0 13 6 A 3 3 0 1 0 7 6 Z")
@@ -199,8 +200,8 @@ export component WeatherIcon inherits Rectangle {
     if root.sky >= 1: Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        width: 16px;
-        height: 16px;
+        width: root.width;
+        height: root.height;
         fill: root.tint;
         commands: root.sky == 1
             ? "M 3.6 13.5 A 2.6 2.6 0 0 1 3.4 8.4 A 3.4 3.4 0 0 1 9.8 8.1 A 2.7 2.7 0 0 1 9.7 13.5 Z"
@@ -210,10 +211,10 @@ export component WeatherIcon inherits Rectangle {
     if root.sky >= 3: Path {
         viewbox-width: 16;
         viewbox-height: 16;
-        width: 16px;
-        height: 16px;
+        width: root.width;
+        height: root.height;
         stroke: root.sky == 6 ? root.sun : root.tint;
-        stroke-width: 1.3px;
+        stroke-width: 1.3px * root.width / 16px;
         fill: transparent;
         commands: root.sky == 3 ? "M 3 13.5 L 13 13.5 M 5 15.2 L 11 15.2"
             : root.sky == 4 ? "M 5.5 13 L 4.8 15 M 8.5 13 L 7.8 15 M 11.5 13 L 10.8 15"
