@@ -35,6 +35,21 @@ pub struct State {
     pub skip: Vec<String>,
     pub rev: u64,
     pub top: Vec<AppMem>,
+    pub split: Split,
+}
+
+/// How the RAM is used right now.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Split {
+    pub total: u64,
+    /// Taken: total minus what Windows can hand out at once.
+    pub in_use: u64,
+    /// Cached files kept in RAM; given back the moment something needs it.
+    pub kept_ready: u64,
+    pub free: u64,
+    /// Private memory of the programs (everything outside Windows' own
+    /// system folder). Games skipped by game mode are not counted.
+    pub programs: u64,
 }
 
 pub type Handle = Arc<Mutex<State>>;
@@ -52,10 +67,12 @@ pub fn spawn() -> Handle {
                     (st.active, st.skip.clone())
                 };
                 if active {
-                    let top = read_top(6, &skip, &mut names);
+                    let (top, programs) = read_top(6, &skip, &mut names);
+                    let split = split(programs);
                     let mut st = s.lock().unwrap();
-                    if st.top != top {
+                    if st.top != top || st.split != split {
                         st.top = top;
+                        st.split = split;
                         st.rev += 1;
                     }
                     drop(st);
@@ -99,7 +116,25 @@ fn processes() -> Vec<(u32, String)> {
 /// Never opened: anti-cheat services and the games they watch.
 const ALWAYS_SKIP: [&str; 6] = ["vgc.exe", "vgtray.exe", "valorant-win64-shipping.exe", "riotclientservices.exe", "easyanticheat.exe", "beservice.exe"];
 
-fn read_top(n: usize, skip: &[String], names: &mut HashMap<String, String>) -> Vec<AppMem> {
+fn split(programs: u64) -> Split {
+    use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    if unsafe { GlobalMemoryStatusEx(&mut m) }.is_err() {
+        return Split::default();
+    }
+    let mut p = PERFORMANCE_INFORMATION { cb: std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
+    let cache = if unsafe { GetPerformanceInfo(&mut p, p.cb) }.is_ok() { (p.SystemCache * p.PageSize) as u64 } else { 0 };
+    let total = m.ullTotalPhys;
+    let avail = m.ullAvailPhys;
+    let in_use = total.saturating_sub(avail);
+    // the system cache is mostly the standby list, which counts as available
+    let kept_ready = cache.min(avail);
+    Split { total, in_use, kept_ready, free: avail - kept_ready, programs: programs.min(in_use) }
+}
+
+/// The top `n` apps, and the memory of all programs together.
+fn read_top(n: usize, skip: &[String], names: &mut HashMap<String, String>) -> (Vec<AppMem>, u64) {
     let me = std::process::id();
     let mut by_exe: HashMap<String, u64> = HashMap::new();
     for (pid, file) in processes() {
@@ -117,13 +152,16 @@ fn read_top(n: usize, skip: &[String], names: &mut HashMap<String, String>) -> V
     }
     let mut v: Vec<(String, u64)> = by_exe.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1));
+    let programs = v.iter().map(|x| x.1).sum::<u64>();
     v.truncate(n);
-    v.into_iter()
+    let top = v
+        .into_iter()
         .map(|(exe, bytes)| {
             let name = names.entry(exe.clone()).or_insert_with(|| describe(&exe)).clone();
             AppMem { exe, name, bytes }
         })
-        .collect()
+        .collect();
+    (top, programs)
 }
 
 /// The FileDescription from the exe's version info ("Discord", "Zen"),

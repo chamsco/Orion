@@ -8,12 +8,12 @@
 // Slint owns the geometry and exports each shape's *target* rectangle
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
-import { MemApp, WpItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
+import { MemApp, MemSplit, WpItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar } from "parts.slint";
 import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, StashItem, TodoItem, CalDay, AgendaItem, TrayItem, TrayItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem } from "settings.slint";
-export { MemApp, WpItem } from "parts.slint";
+export { MemApp, MemSplit, WpItem } from "parts.slint";
 export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, QuickLinkItem }
 
 export component BarWindow inherits Window {
@@ -63,6 +63,7 @@ export component BarWindow inherits Window {
     in property <float> mem-frac: 0.88;
     in property <string> mem-total-text: "of 32 GB in use";
     in property <[MemApp]> mem-top;
+    in property <MemSplit> mem-split;
     // 0 closed, 1 peek (rest the pointer), 2 open (click)
     in-out property <int> mem-card: 0;
     // wallpaper pill, right of the apps
@@ -349,7 +350,7 @@ export component BarWindow inherits Window {
     property <float> wp-pinch: root.wp-card == 2 ? 1 : 0;
     animate wp-pinch { duration: 360ms; easing: ease-in-out-quad; }
     // memory card under the memory island
-    property <length> mem-card-w: 300px;
+    property <length> mem-card-w: 320px;
     property <length> mem-peek-h: 78px;
     property <length> mem-card-h-t: root.mem-card == 2 ? mem-col.preferred-height : root.mem-peek-h;
     // the full card pinches off the island like a drop
@@ -908,8 +909,8 @@ export component BarWindow inherits Window {
                     height: 26px;
                 }
             }
-            // the same blocks as the island icon, one per tenth
-            HorizontalLayout {
+            // the same blocks as the island icon, one per tenth (peek only)
+            if root.mem-card != 2 || !root.mem-split.known: HorizontalLayout {
                 spacing: 4px;
                 height: 8px;
                 for b in 10: Rectangle {
@@ -918,7 +919,106 @@ export component BarWindow inherits Window {
                     animate background { duration: 300ms; }
                 }
             }
-            if root.mem-card == 2: Rectangle { height: 4px; }
+            // In use | Kept ready | Free
+            if root.mem-card == 2 && root.mem-split.known: Rectangle {
+                height: 10px;
+                border-radius: 5px;
+                clip: true;
+                background: #ffffff14;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.mem-split.in-use, 0, 1);
+                    background: root.mem-frac > 0.9 ? #ff7a7a : root.accent;
+                    animate width { duration: 400ms; easing: ease-out-quart; }
+                }
+                Rectangle {
+                    x: parent.width * clamp(root.mem-split.in-use, 0, 1) + 2px;
+                    width: max(0px, parent.width * clamp(root.mem-split.ready, 0, 1) - 2px);
+                    background: root.accent;
+                    opacity: 0.4;
+                    animate x, width { duration: 400ms; easing: ease-out-quart; }
+                }
+            }
+            if root.mem-card == 2 && root.mem-split.known: HorizontalLayout {
+                spacing: 8px;
+                for k in [
+                    { label: "In use", value: root.mem-split.in-use-text, o: 1.0 },
+                    { label: "Kept ready", value: root.mem-split.ready-text, o: 0.4 },
+                    { label: "Free", value: root.mem-split.free-text, o: 0.0 },
+                ]: VerticalLayout {
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: start;
+                        Rectangle {
+                            width: 7px;
+                            height: 7px;
+                            y: 4px;
+                            border-radius: 3.5px;
+                            background: k.o > 0 ? root.accent.with-alpha(k.o) : #ffffff30;
+                        }
+                        Text {
+                            text: k.label;
+                            color: root.muted-c;
+                            font-size: 11px;
+                            font-weight: 650;
+                        }
+                    }
+                    Text {
+                        text: k.value;
+                        color: root.text-c;
+                        font-size: 13.5px;
+                        font-weight: 750;
+                    }
+                }
+            }
+            // what "in use" is made of
+            if root.mem-card == 2 && root.mem-split.known: Rectangle {
+                height: 74px;
+                border-radius: 14px;
+                background: #ffffff0b;
+                VerticalLayout {
+                    padding: 11px;
+                    padding-left: 13px;
+                    padding-right: 13px;
+                    spacing: 7px;
+                    for row in [
+                        { label: "Programs", value: root.mem-split.prog-text, f: root.mem-split.prog-frac },
+                        { label: "Used by Windows itself", value: root.mem-split.win-text, f: 1 - root.mem-split.prog-frac },
+                    ]: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            Text {
+                                text: row.label;
+                                color: root.text-c;
+                                font-size: 12px;
+                                font-weight: 650;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: row.value;
+                                color: root.muted-c;
+                                font-size: 12px;
+                                font-weight: 650;
+                            }
+                        }
+                        Rectangle {
+                            height: 4px;
+                            border-radius: 2px;
+                            background: #ffffff12;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * clamp(row.f, 0, 1);
+                                border-radius: 2px;
+                                background: root.accent;
+                                opacity: 0.85;
+                                animate width { duration: 400ms; easing: ease-out-quart; }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.mem-card == 2: Rectangle { height: 2px; }
             if root.mem-card == 2: Text {
                 text: "Using the most";
                 color: root.muted-c;

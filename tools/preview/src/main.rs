@@ -490,6 +490,17 @@ fn main() {
             .map(|(n, sz, f, c)| MemApp { name: (*n).into(), size: (*sz).into(), frac: *f, icon: solid(18, 18, colors[*c]), has_icon: true })
             .collect::<Vec<_>>(),
     )));
+    ui.set_mem_split(MemSplit {
+        known: true,
+        in_use: 0.62,
+        ready: 0.27,
+        in_use_text: "19.8 GB".into(),
+        ready_text: "8.6 GB".into(),
+        free_text: "3.6 GB".into(),
+        prog_text: "13.4 GB".into(),
+        win_text: "6.4 GB".into(),
+        prog_frac: 0.68,
+    });
     let m = ui.get_hit_rects().row_data(0).unwrap();
     move_to(at(m.x + 30.0, 20.0));
     advance(300);

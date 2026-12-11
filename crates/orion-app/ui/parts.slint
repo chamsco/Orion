@@ -19,6 +19,19 @@ export struct AppItem {
 }
 
 // An app in the memory card: name, "1.2 GB", share of the biggest.
+// How the RAM is used, for the memory card.
+export struct MemSplit {
+    known: bool,
+    in-use: float,
+    ready: float,
+    in-use-text: string,
+    ready-text: string,
+    free-text: string,
+    prog-text: string,
+    win-text: string,
+    prog-frac: float,
+}
+
 export struct MemApp {
     name: string,
     size: string,

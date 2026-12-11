@@ -1912,6 +1912,26 @@ fn tick_memory_card(app: &mut App) {
         return;
     }
     app.procmem_rev = rev;
+    let sp = app.procmem.lock().unwrap().split;
+    let gb = |b: u64| {
+        let g = b as f64 / (1u64 << 30) as f64;
+        if g >= 10.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB") }
+    };
+    let t = sp.total.max(1) as f32;
+    let split = MemSplit {
+        known: open && sp.total > 0,
+        in_use: sp.in_use as f32 / t,
+        ready: sp.kept_ready as f32 / t,
+        in_use_text: gb(sp.in_use).into(),
+        ready_text: gb(sp.kept_ready).into(),
+        free_text: gb(sp.free).into(),
+        prog_text: gb(sp.programs).into(),
+        win_text: gb(sp.in_use.saturating_sub(sp.programs)).into(),
+        prog_frac: sp.programs as f32 / sp.in_use.max(1) as f32,
+    };
+    for b in &app.bars {
+        b.ui.set_mem_split(split.clone());
+    }
     let max = top.first().map(|a| a.bytes).unwrap_or(1).max(1) as f32;
     let items: Vec<MemApp> = top
         .iter()
