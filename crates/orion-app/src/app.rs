@@ -834,6 +834,27 @@ fn with_app(w: &Weak<RefCell<App>>, f: impl FnOnce(&mut App)) {
 
 fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
     let ui = BarWindow::new().expect("create window");
+
+    // liquid joins, rendered as pictures (orion-core liquid.rs)
+    {
+        let win = ui.as_weak();
+        ui.on_join_image(move |w, h, ae, at, ah, bs, bt, bh, ih, pres, reach, col, shade| {
+            let scale = win.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0);
+            let c = |c: slint::Color| [c.red(), c.green(), c.blue(), c.alpha()];
+            let j = orion_core::liquid::Join {
+                w, h, a_end: ae, a_top: at, a_h: ah, b_start: bs, b_top: bt, b_h: bh, ih, pres, reach, scale,
+                color: c(col), shade: c(shade),
+            };
+            match orion_core::liquid::render(&j) {
+                Some((pw, ph, px)) => {
+                    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(pw, ph);
+                    buf.make_mut_bytes().copy_from_slice(&px);
+                    slint::Image::from_rgba8_premultiplied(buf)
+                }
+                None => slint::Image::default(),
+            }
+        });
+    }
     let weak: Weak<RefCell<App>> = Rc::downgrade(shared);
 
     {

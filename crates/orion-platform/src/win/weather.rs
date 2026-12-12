@@ -109,10 +109,42 @@ pub fn sky_of(code: i32) -> Sky {
     }
 }
 
-fn get(url: &str) -> windows::core::Result<String> {
+fn get_windows(url: &str) -> windows::core::Result<String> {
     let c = HttpClient::new()?;
     let uri = Uri::CreateUri(&HSTRING::from(url))?;
     Ok(c.GetStringAsync(&uri)?.join()?.to_string_lossy())
+}
+
+/// Orion's own TLS (rustls, bundled roots): used when Windows' connection
+/// fails, e.g. 0x80072F8F (secure channel error) seen with Open-Meteo.
+fn get_own(url: &str) -> Result<String, String> {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(15))
+        .user_agent("Orion")
+        .build()
+        .get(url)
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_string()
+        .map_err(|e| e.to_string())
+}
+
+/// Windows first; on failure the own TLS stack. Once the own stack has
+/// worked, stick with it for this run.
+fn get(url: &str) -> Result<String, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static OWN: AtomicBool = AtomicBool::new(false);
+    if !OWN.load(Ordering::Relaxed) {
+        match get_windows(url) {
+            Ok(s) => return Ok(s),
+            Err(e) => tracing::warn!("weather: Windows connection failed ({e}), trying Orion's own"),
+        }
+    }
+    let r = get_own(url);
+    if r.is_ok() && !OWN.swap(true, Ordering::Relaxed) {
+        tracing::info!("weather: using Orion's own connection from now on");
+    }
+    r
 }
 
 fn encode(s: &str) -> String {
@@ -264,6 +296,12 @@ fn worker(st: Arc<Mutex<State>>) {
     let mut asked = (String::new(), false);
     let mut guessed: Option<String> = None;
     let mut guess_next = Instant::now();
+    // failures wait 2, 4, 8, 16, then 30 minutes (never hammer the service)
+    let mut fails: u32 = 0;
+    let backoff = |n: &mut u32| {
+        *n += 1;
+        Instant::now() + Duration::from_secs((120u64 << (*n - 1).min(4)).min(30 * 60))
+    };
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let (town, f) = {
@@ -320,12 +358,12 @@ fn worker(st: Arc<Mutex<State>>) {
                 },
                 Ok(Err(e)) => {
                     tracing::warn!("weather: bad geocoding reply: {e}");
-                    next = Instant::now() + Duration::from_secs(120);
+                    next = backoff(&mut fails);
                     continue;
                 }
                 Err(e) => {
                     tracing::warn!("weather: geocoding failed: {e}");
-                    next = Instant::now() + Duration::from_secs(120);
+                    next = backoff(&mut fails);
                     continue;
                 }
             }
@@ -345,14 +383,15 @@ fn worker(st: Arc<Mutex<State>>) {
                 let w = build(&p.name, fc);
                 tracing::info!("weather: {} {}° {}", w.town, w.temp, words_of(w.code));
                 st.lock().unwrap().current = Some(w);
+                fails = 0;
             }
             Ok(Err(e)) => {
                 tracing::warn!("weather: bad forecast reply: {e}");
-                next = Instant::now() + Duration::from_secs(120);
+                next = backoff(&mut fails);
             }
             Err(e) => {
                 tracing::warn!("weather: forecast failed: {e}");
-                next = Instant::now() + Duration::from_secs(120);
+                next = backoff(&mut fails);
             }
         }
     }

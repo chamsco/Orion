@@ -997,32 +997,25 @@ export component BarWindow inherits Window {
     // the necks grow in over 800ms when Settings or Alt+Tab opens, and let go
     property <float> join-k: root.touching ? 1 : 0;
     animate join-k { duration: 800ms; easing: cubic-bezier(0.25, 1, 0.4, 1); }
-    // the drops, three layers each: two faint wider ones under the real
-    // one feather its edge (Slint cannot blur a shape)
+    // the joins, drawn as pictures in Rust (orion-core liquid.rs) so the
+    // neck is blurred for real: gooey drops melting into the island ends,
+    // soft edge only where the islands meet (Charles's pick "D")
+    pure callback join-image(float, float, float, float, float, float, float, float, float, float, float, color, color) -> image;
     for n in [
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 1.4, op: 0.18 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 1.4, op: 0.18 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 1.4, op: 0.18 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 1.4, op: 0.18 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 0.7, op: 0.4 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 0.7, op: 0.4 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 0.7, op: 0.4 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 0.7, op: 0.4 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 0, op: 1 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 0, op: 1 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 0, op: 1 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 0, op: 1 },
-    ]: Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.height / 1px;
-        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
-        opacity: n.op;
-        commands: root.bridge(n.a, n.b, n.ot, n.oh, n.m, root.reach, root.join-k, n.soft, n.side);
-        fill: root.bridge-brush(n.a, n.b);
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, at: status.y / 1px, ah: status.height / 1px, bt: pill.y / 1px, bh: pill.height / 1px },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, at: pill.y / 1px, ah: pill.height / 1px, bt: apps.y / 1px, bh: root.ih / 1px },
+    ]: Image {
+        property <float> jl: n.a - n.ah / 2 - 8;
+        property <float> jr: n.b + n.bh / 2 + 8;
+        property <float> jt: min(n.at, n.bt) - 8;
+        property <float> jb: max(n.at + n.ah, n.bt + n.bh) + 8;
+        x: self.jl * 1px;
+        y: self.jt * 1px;
+        width: max(1, self.jr - self.jl) * 1px;
+        height: max(1, self.jb - self.jt) * 1px;
+        image-fit: fill;
+        visible: root.liquid && root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001 && n.b - n.a < root.reach;
+        source: root.join-image(self.jr - self.jl, self.jb - self.jt, n.a - self.jl, n.at - self.jt, n.ah, n.b - self.jl, n.bt - self.jt, n.bh, root.ih / 1px, root.join-k, root.reach, root.island-bottom, root.island-bottom.darker(0.39));
     }
 
     // ================= memory island =================
