@@ -182,9 +182,14 @@ export component BarWindow inherits Window {
     in property <string> lyric-b;
     in property <string> lyric-c;
     // closed pill: the sung line slides up like Spotify's
-    // nothing playing, no timer, no focus: the plain pill, empty (Charles)
+    // nothing playing, no timer, no focus: the pill shows the date and the
+    // time (Oriel's idle pill, Charles's screenshot), with the moon when Do
+    // not disturb is on; the date/time island then leaves them out
     property <bool> plain: !root.has-media && !root.focus-active && !root.timer-active && !root.timer-done;
-    property <length> idle-w: root.plain ? 0px : 46px + 10px
+    m-pdate := Text { visible: false; font-size: 12px; font-weight: 600; text: root.date-short; }
+    m-ptime := Text { visible: false; font-size: 12.5px; font-weight: 750; text: root.time-text; }
+    property <length> plain-w: 14px + m-pdate.preferred-width + 8px + m-ptime.preferred-width + (root.dnd ? 8px + 22px - 7px : 14px);
+    property <length> idle-w: root.plain ? root.plain-w : 46px + 10px
         + (root.show-lyric ? root.lyr-box : root.focus-active || !root.has-media ? m-title.preferred-width : min(210px, m-title.preferred-width))
         + (root.focus-active && !root.timer-active ? 10px + m-until.preferred-width : 0px)
         + (root.timer-active ? 10px + 18px + m-timer.preferred-width : 0px)
@@ -973,21 +978,26 @@ export component BarWindow inherits Window {
         visible: mem-panel.opacity > 0.01 && root.mem-card == 2;
     }
     // ================= start-up necks (pill → drops) =================
+    // the same blurred liquid join as Settings/Alt+Tab (Charles): while an
+    // island buds off its neighbour the neck thins and lets go at the
+    // normal gap
     for n in [
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: true },
-        { a: (mem.x + mem.width) / 1px, b: status.x / 1px, on: root.mem-shown },
-        { a: (apps.x + apps.width) / 1px, b: wp.x / 1px, on: root.wp-shown },
-    ]: Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.height / 1px;
-        visible: !root.boot-done && n.on;
-        commands: root.neck(n.a, n.b, (root.top + root.ih / 2) / 1px);
-        fill: root.island-bottom;
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 6px, at: status.y / 1px, ah: status.height / 1px, bt: pill.y / 1px, bh: pill.height / 1px },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 6px, at: pill.y / 1px, ah: pill.height / 1px, bt: apps.y / 1px, bh: apps.height / 1px },
+        { a: (mem.x + mem.width) / 1px, b: status.x / 1px, on: root.mem-shown && mem.width > 6px && status.width > 6px, at: mem.y / 1px, ah: mem.height / 1px, bt: status.y / 1px, bh: status.height / 1px },
+        { a: (apps.x + apps.width) / 1px, b: wp.x / 1px, on: root.wp-shown && wp.width > 6px && apps.width > 6px, at: apps.y / 1px, ah: apps.height / 1px, bt: wp.y / 1px, bh: wp.height / 1px },
+    ]: Image {
+        property <float> jl: n.a - n.ah / 2 - 8;
+        property <float> jr: n.b + n.bh / 2 + 8;
+        property <float> jt: min(n.at, n.bt) - 8;
+        property <float> jb: max(n.at + n.ah, n.bt + n.bh) + 8;
+        x: self.jl * 1px;
+        y: self.jt * 1px;
+        width: max(1, self.jr - self.jl) * 1px;
+        height: max(1, self.jb - self.jt) * 1px;
+        image-fit: fill;
+        visible: !root.boot-done && n.on && n.ah > 4 && n.bh > 4 && n.b - n.a < root.gap / 1px;
+        source: root.join-image(self.jr - self.jl, self.jb - self.jt, n.a - self.jl, n.at - self.jt, n.ah, n.b - self.jl, n.bt - self.jt, n.bh, root.ih / 1px, 1, root.gap / 1px, 3, root.island-bottom, root.island-bottom.darker(0.39));
     }
     // ================= touching: date/time ↔ pill ↔ apps =================
     // Separate at rest. When the pill moves or grows to within a few px of
@@ -1000,7 +1010,7 @@ export component BarWindow inherits Window {
     // the joins, drawn as pictures in Rust (orion-core liquid.rs) so the
     // neck is blurred for real: gooey drops melting into the island ends,
     // soft edge only where the islands meet (Charles's pick "D")
-    pure callback join-image(float, float, float, float, float, float, float, float, float, float, float, color, color) -> image;
+    pure callback join-image(float, float, float, float, float, float, float, float, float, float, float, float, color, color) -> image;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, at: status.y / 1px, ah: status.height / 1px, bt: pill.y / 1px, bh: pill.height / 1px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, at: pill.y / 1px, ah: pill.height / 1px, bt: apps.y / 1px, bh: root.ih / 1px },
@@ -1015,7 +1025,7 @@ export component BarWindow inherits Window {
         height: max(1, self.jb - self.jt) * 1px;
         image-fit: fill;
         visible: root.liquid && root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001 && n.b - n.a < root.reach;
-        source: root.join-image(self.jr - self.jl, self.jb - self.jt, n.a - self.jl, n.at - self.jt, n.ah, n.b - self.jl, n.bt - self.jt, n.bh, root.ih / 1px, root.join-k, root.reach, root.island-bottom, root.island-bottom.darker(0.39));
+        source: root.join-image(self.jr - self.jl, self.jb - self.jt, n.a - self.jl, n.at - self.jt, n.ah, n.b - self.jl, n.bt - self.jt, n.bh, root.ih / 1px, root.join-k, root.reach, n.ah / 2, root.island-bottom, root.island-bottom.darker(0.39));
     }
 
     // ================= memory island =================
@@ -1172,14 +1182,14 @@ export component BarWindow inherits Window {
                 padding-right: 12px;
                 spacing: 7px;
                 alignment: start;
-                if !root.pill-open: Text {
+                if !root.pill-open && !root.plain: Text {
                     text: root.date-short;
                     color: root.muted-c;
                     font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
-                if !root.pill-open: Text {
+                if !root.pill-open && !root.plain: Text {
                     text: root.time-text;
                     color: root.text-c;
                     font-size: 12px;
@@ -2460,6 +2470,48 @@ export component BarWindow inherits Window {
                         out { animate opacity { duration: 80ms; } }
                     }
                 ]
+                // idle: date and time
+                if root.plain: HorizontalLayout {
+                    x: 0;
+                    padding-left: 14px;
+                    padding-right: root.dnd ? 7px : 14px;
+                    spacing: 8px;
+                    alignment: start;
+                    height: root.ph;
+                    Text {
+                        text: root.date-short;
+                        color: root.muted-c;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.time-text;
+                        color: root.text-c;
+                        font-size: 12.5px;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                    }
+                    if root.dnd: Rectangle {
+                        width: 22px;
+                        Rectangle {
+                            y: (parent.height - 22px) / 2;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: root.accent-soft;
+                            Icon {
+                                x: 5px;
+                                y: 5px;
+                                width: 12px;
+                                height: 12px;
+                                name: "moon";
+                                tint: root.accent;
+                                stroke-w: 1.5px;
+                            }
+                        }
+                    }
+                }
                 pill-idle := HorizontalLayout {
                     visible: !root.plain;
                     x: 0;

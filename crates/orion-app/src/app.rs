@@ -838,11 +838,11 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
     // liquid joins, rendered as pictures (orion-core liquid.rs)
     {
         let win = ui.as_weak();
-        ui.on_join_image(move |w, h, ae, at, ah, bs, bt, bh, ih, pres, reach, col, shade| {
+        ui.on_join_image(move |w, h, ae, at, ah, bs, bt, bh, ih, pres, reach, fade, col, shade| {
             let scale = win.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0);
             let c = |c: slint::Color| [c.red(), c.green(), c.blue(), c.alpha()];
             let j = orion_core::liquid::Join {
-                w, h, a_end: ae, a_top: at, a_h: ah, b_start: bs, b_top: bt, b_h: bh, ih, pres, reach, scale,
+                w, h, a_end: ae, a_top: at, a_h: ah, b_start: bs, b_top: bt, b_h: bh, ih, pres, reach, scale, fade,
                 color: c(col), shade: c(shade),
             };
             match orion_core::liquid::render(&j) {

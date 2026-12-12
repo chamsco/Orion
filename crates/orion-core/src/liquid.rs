@@ -35,6 +35,8 @@ pub struct Join {
     pub reach: f32,
     /// device pixels per logical px
     pub scale: f32,
+    /// how far into each island the soft edge reaches (px)
+    pub fade: f32,
     /// island colour, and the shaded colour at the middle of the neck (RGBA)
     pub color: [u8; 4],
     pub shade: [u8; 4],
@@ -117,15 +119,16 @@ pub fn render(j: &Join) -> Option<(u32, u32, Vec<u8>)> {
     blur(&mut a, w, h, BLUR * s);
 
     // ---- only where the islands meet: fade out over 4px at both sides ----
-    let l = j.a_end - j.a_h / 2.0;
-    let r = j.b_start + j.b_h / 2.0;
+    let l = j.a_end - j.fade.min(j.a_h / 2.0);
+    let r = j.b_start + j.fade.min(j.b_h / 2.0);
+    let fs = (j.fade / 3.0).clamp(1.0, 4.0);
     // the soft edge around the island ends grows in with the join
     let grow = smooth((j.pres / 0.25).min(1.0));
     let mid = (j.a_end + j.b_start) / 2.0;
     let mut out = vec![0u8; w * h * 4];
     for x in 0..w {
         let lx = (x as f32 + 0.5) / s;
-        let side = phi((lx - l) / 4.0) * phi((r - lx) / 4.0) * grow;
+        let side = phi((lx - l) / fs) * phi((r - lx) / fs) * grow;
         // shade: island colour at both ends, darker in the middle
         let t = if lx <= j.a_end || lx >= j.b_start {
             0.0
@@ -282,6 +285,7 @@ mod tests {
             pres,
             reach: 26.0,
             scale: 1.0,
+            fade: 15.0,
             color: [40, 30, 50, 255],
             shade: [25, 18, 32, 255],
         }
