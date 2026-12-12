@@ -506,7 +506,9 @@ export component BarWindow inherits Window {
     // settings or Alt+Tab hang from the pill they slide in and touch
     // (Charles's rule). The other islands always keep the normal gap.
     property <bool> touching: root.settings-open || root.switch-open;
-    property <length> touch-gap: root.touching ? 5px : root.gap;
+    // Charles (v0.0.13 test): every gap stays the same, joined or not; the
+    // liquid neck reaches across the normal gap instead of sliding together
+    property <length> touch-gap: root.gap;
     property <length> left-w: (root.status-visible ? status-row.preferred-width + root.touch-gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
     property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px) + (root.u-shown ? root.gap + root.u-w : 0px);
     property <length> shift-t: (root.left-w - root.right-w) / 2;
@@ -961,7 +963,7 @@ export component BarWindow inherits Window {
     // Separate at rest. When the pill moves or grows to within a few px of
     // a neighbour, a slim liquid waist joins them (Charles's rule).
     // further apart than this (the pill sliding away), they let go
-    property <float> reach: root.touching ? 16 : 0;
+    property <float> reach: root.touching ? 26 : 0;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
