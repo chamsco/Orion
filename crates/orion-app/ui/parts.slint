@@ -278,25 +278,16 @@ export component IconButton inherits Rectangle {
 // Card inside the open panel.
 export component Card inherits Rectangle {
     in property <bool> hoverable: false;
-    in property <color> base: Ink.fg.with-alpha(0.051);
+    in property <color> base: Ink.fg.with-alpha(0.07);
     callback clicked();
-    border-radius: 14px;
-    // frosted glass: a milky sheet, lighter at the top, with a thin bright
-    // rim along the top edge
-    background: @linear-gradient(180deg, root.base.with-alpha(min(1, root.base.alpha / 255 * 1.9)) 0%, root.base 100%);
-    border-width: 1px;
-    border-color: Ink.fg.with-alpha(0.071);
+    // Oriel's look, measured on its home panel: a flat, see-through light
+    // sheet (about 7% white over the panel), 12px corners, no rim
+    border-radius: 12px;
+    background: root.base;
     Rectangle {
         border-radius: root.border-radius;
-        background: root.hoverable && ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
+        background: root.hoverable && ta.has-hover ? Ink.fg.with-alpha(0.045) : transparent;
         animate background { duration: 150ms; }
-    }
-    Rectangle {
-        x: root.border-radius * 0.6;
-        y: 0.5px;
-        width: parent.width - root.border-radius * 1.2;
-        height: 1px;
-        background: @linear-gradient(90deg, #ffffff00 0%, #ffffff26 50%, #ffffff00 100%);
     }
     ta := TouchArea { clicked => { root.clicked(); } }
     @children

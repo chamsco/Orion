@@ -105,7 +105,8 @@ impl Theme {
             muted: hsl(h, 0.14 * k, 0.68, 255),
             panel_mid: hsl(h, 0.30 * k * if rich { 1.6 } else { 1.0 }, if rich { 0.075 } else { 0.055 }, 255),
             panel_bottom: hsl(h, 0.20 * k, 0.025, 255),
-            card: hsl(h, 0.07 * k, 0.21, 225),
+            // see-through light sheet over the panel (Oriel: ~7% white)
+            card: (255, 255, 255, 18),
             tile_on: hsl(ah, 0.70 * ak, 0.65, 255),
             tile_light: hsl(ah, 0.64 * ak, 0.91, 255),
             on_tile: hsl(ah, 0.70 * ak, 0.12, 255),

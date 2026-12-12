@@ -174,6 +174,12 @@ component NotifCard inherits Rectangle {
     callback keep();
     // the tight stack at the top of the home panel
     in property <bool> compact;
+    // in a stack: the first card's top corners and the last card's bottom
+    // corners are round, the ones between nearly square (Oriel's look)
+    in property <bool> first: true;
+    in property <bool> last: true;
+    property <length> r-big: root.compact ? 12px : 14px;
+    property <length> r-small: 4px;
     property <length> dx;
     property <bool> dragging;
     property <bool> moved;
@@ -215,7 +221,10 @@ component NotifCard inherits Rectangle {
         x: root.gone ? (root.dx >= 0 ? root.width + 30px : -root.width - 30px) : 0px;
         width: root.width;
         height: root.height;
-        border-radius: root.compact ? 12px : 14px;
+        border-top-left-radius: root.first ? root.r-big : root.r-small;
+        border-top-right-radius: root.first ? root.r-big : root.r-small;
+        border-bottom-left-radius: root.last ? root.r-big : root.r-small;
+        border-bottom-right-radius: root.last ? root.r-big : root.r-small;
         background: root.pal.card;
         opacity: root.gone || root.flying ? 0 : 1 - min(0.75, abs(self.x) / root.width);
         animate opacity { duration: 200ms; }
@@ -230,7 +239,10 @@ component NotifCard inherits Rectangle {
             }
         ]
         Rectangle {
-            border-radius: 14px;
+            border-top-left-radius: card.border-top-left-radius;
+            border-top-right-radius: card.border-top-right-radius;
+            border-bottom-left-radius: card.border-bottom-left-radius;
+            border-bottom-right-radius: card.border-bottom-right-radius;
             background: ta.has-hover && !root.dragging ? Ink.fg.with-alpha(0.047) : transparent;
             animate background { duration: 150ms; }
         }
@@ -628,6 +640,15 @@ export component HomePanel inherits Rectangle {
             + (n > 4 ? " L " + (cw * 4.5) + " " + (34 + (1 - root.wx-hours[4].y) * 24) : "")
             + (n > 5 ? " L " + (cw * 5.5) + " " + (34 + (1 - root.wx-hours[5].y) * 24) : "");
     }
+    // the same line closed down to just above the icons: the white fade
+    // under the graph (Oriel)
+    pure function hours-area(w: float, cw: float) -> string {
+        let n = min(6, root.wx-hours.length);
+        if (n < 2) {
+            return "M 0 0";
+        }
+        return root.hours-line(w, cw) + " L " + (cw * (n - 0.5)) + " 62 L " + (cw / 2) + " 62 Z";
+    }
 
     flick := Flickable {
         width: root.width;
@@ -714,8 +735,8 @@ export component HomePanel inherits Rectangle {
             // three show; with more, the stack scrolls (the 4th peeks out)
             if root.tiles && root.view == 0 && root.show-notifs && root.notifs.length > 0 && !(root.media-first && root.has-media && root.show-media): Rectangle {
                 property <int> n: root.notifs.length;
-                property <length> full: n * 44px + (n - 1) * 4px;
-                height: n <= 3 ? self.full : 3 * 44px + 2 * 4px + 18px;
+                property <length> full: n * 44px + (n - 1) * 2px;
+                height: n <= 3 ? self.full : 3 * 44px + 2 * 2px + 18px;
                 animate height { duration: 320ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
                 nf := Flickable {
                     width: parent.width;
@@ -724,9 +745,11 @@ export component HomePanel inherits Rectangle {
                     content-height: parent.full;
                     interactive: parent.n > 3;
                     VerticalLayout {
-                        spacing: 4px;
+                        spacing: 2px;
                         for it[k] in root.notifs: NotifCard {
                             compact: true;
+                            first: k == 0;
+                            last: k == root.notifs.length - 1;
                             pal: root.pal;
                             n: it;
                             open => { root.notif-open(k); }
@@ -754,10 +777,11 @@ export component HomePanel inherits Rectangle {
             // ---- now playing ----
             if root.has-media && root.show-media && root.view != 6 && root.view != 7: Rectangle {
                 height: 72px;
+                // no card behind the player (Oriel): it sits on the panel
                 border-radius: 16px;
-                background: root.pal.card;
+                background: transparent;
                 Rectangle {
-                    x: 8px;
+                    x: 0px;
                     y: 8px;
                     width: 56px;
                     height: 56px;
@@ -777,7 +801,7 @@ export component HomePanel inherits Rectangle {
                     }
                 }
                 Text {
-                    x: 76px;
+                    x: 68px;
                     y: 10px;
                     width: parent.width - 76px - 116px;
                     text: root.media-title;
@@ -787,7 +811,7 @@ export component HomePanel inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    x: 76px;
+                    x: 68px;
                     y: 29px;
                     width: parent.width - 76px - 116px;
                     text: root.media-artist;
@@ -797,7 +821,7 @@ export component HomePanel inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    x: 76px;
+                    x: 68px;
                     y: 49px;
                     text: root.media-elapsed;
                     color: root.pal.muted;
@@ -805,7 +829,7 @@ export component HomePanel inherits Rectangle {
                     font-weight: 600;
                 }
                 Rectangle {
-                    x: 76px + 46px;
+                    x: 68px + 46px;
                     y: 55px;
                     width: parent.width - 76px - 46px - 116px;
                     height: 4px;
@@ -923,8 +947,8 @@ export component HomePanel inherits Rectangle {
             // three show; with more, the stack scrolls (the 4th peeks out)
             if root.tiles && root.view == 0 && root.show-notifs && root.notifs.length > 0 && root.media-first && root.has-media && root.show-media: Rectangle {
                 property <int> n: root.notifs.length;
-                property <length> full: n * 44px + (n - 1) * 4px;
-                height: n <= 3 ? self.full : 3 * 44px + 2 * 4px + 18px;
+                property <length> full: n * 44px + (n - 1) * 2px;
+                height: n <= 3 ? self.full : 3 * 44px + 2 * 2px + 18px;
                 animate height { duration: 320ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
                 nf2 := Flickable {
                     width: parent.width;
@@ -933,9 +957,11 @@ export component HomePanel inherits Rectangle {
                     content-height: parent.full;
                     interactive: parent.n > 3;
                     VerticalLayout {
-                        spacing: 4px;
+                        spacing: 2px;
                         for it[k] in root.notifs: NotifCard {
                             compact: true;
+                            first: k == 0;
+                            last: k == root.notifs.length - 1;
                             pal: root.pal;
                             n: it;
                             open => { root.notif-open(k); }
@@ -1588,6 +1614,16 @@ export component HomePanel inherits Rectangle {
                     border-radius: 16px;
                     background: root.pal.card;
                     property <length> cw: (self.width - 16px) / root.wx-hours.length;
+                    Path {
+                        x: 8px;
+                        y: 0;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        viewbox-width: self.width / 1px;
+                        viewbox-height: self.height / 1px;
+                        fill: @linear-gradient(180deg, #ffffff40 0%, #ffffff00 100%);
+                        commands: root.hours-area(self.width / 1px, parent.cw / 1px);
+                    }
                     Path {
                         x: 8px;
                         y: 0;
