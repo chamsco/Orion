@@ -749,7 +749,7 @@ fn main() {
         ui.set_switch_open(true);
         advance(120);
         snap("alt-tab-opening");
-        for t in [150, 150, 150, 200] {
+        for t in [80, 80, 100, 120, 150, 200] {
             advance(t);
             snap("alt-tab-join");
         }

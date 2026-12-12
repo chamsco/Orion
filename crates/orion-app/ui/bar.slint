@@ -133,6 +133,10 @@ export component BarWindow inherits Window {
     in property <[int]> timer-presets: [5, 10, 25, 45];
     in property <bool> focus-active;
     in property <string> focus-until: "14:30";
+    // the pill's time: "until 14:30" while more than 5 minutes are left,
+    // then a countdown (Charles), in the ring's colour
+    in property <string> pill-time: "until 14:30";
+    property <color> ring-c: root.timer-done || (root.timer-active && root.timer-frac > 0.9) ? #ff4d4f : root.timer-active ? root.orange : root.accent;
     in property <float> focus-frac;
     in property <[int]> focus-presets: [25, 50, 90];
     // you
@@ -187,8 +191,8 @@ export component BarWindow inherits Window {
         + (root.has-media && !root.timer-active && !root.focus-active ? 10px + 18px : 0px);
     m-title := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.focus-active ? "Focus" : root.has-media ? root.media-title : "Nothing playing"; }
     m-lyr := Text { visible: false; font-size: 13.5px; font-weight: 750; text: root.lyr-now == "" ? root.lyric-a : root.lyr-now; }
-    m-until := Text { visible: false; font-size: 12px; font-weight: 650; text: "until " + root.focus-until; }
-    m-timer := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.timer-text; }
+    m-until := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.pill-time; }
+    m-timer := Text { visible: false; font-size: 12.5px; font-weight: 700; text: root.pill-time; }
     // sung share of the current line (0..1), set by Rust ~30 times a second
     in property <float> lyric-prog;
     property <string> lyr-cur: root.lyr-now == "" ? root.lyric-a : root.lyr-now;
@@ -349,35 +353,51 @@ export component BarWindow inherits Window {
     // edge of the left one, x2: left edge of the right one)
     // Only when they come within `reach` px (the pill growing or sliding
     // into its neighbour); the closer, the thicker, always slim.
-    pure function bridge(x1: float, x2: float, cy: float, reach: float, pres: float, soft: float, side: int) -> string {
-        // One island's half of a liquid join (side 1: the island on the
-        // left, growing right; -1: the one on the right, growing left).
-        // While `pres` grows 0 -> 1 each island pushes out a drop that
-        // stretches across the gap; at 1 the two drops meet in the middle
-        // and read as one neck. Sizes are Charles's (playground, thinned to
-        // Oriel's water join): about 15% of the island height at the 10px
-        // gap. `soft` widens only the waist, for the feathered edge.
+    pure function bridge(x1: float, x2: float, ot: float, oh: float, cym: float, reach: float, pres: float, soft: float, side: int) -> string {
+        // One island's half of a liquid join. side 1: the island on the
+        // left (its right end at x1) grows a drop to the right; -1: the
+        // island on the right (left end at x2) grows one to the left.
+        // ot/oh: that island's own top and height; cym: where the two drops
+        // meet (between both islands' centres).
+        // The drop leaves the island ON its round end (a point of the end's
+        // circle, along its tangent), so nothing sticks out of the outline:
+        // small, it is a bump at the middle of the end; grown, it spreads up
+        // the curve and reaches across to meet the other one.
         let gap = x2 - x1;
         if (!root.liquid || gap >= reach || reach <= 0 || pres <= 0.001) {
             return "M 0 0 Z";
         }
         let c = 1 - max(0, gap) / reach;
         let ih = root.ih / 1px;
+        // waist: ~15% of the island height at the 10px gap (Charles)
         let hf = ih / 2 * (0.09 + 0.16 * c * c);
-        // a drop is a little fuller while it reaches out, then settles
-        let h = hf * (0.55 + 0.45 * pres) + soft;
-        let top = cy - ih / 2;
-        let bot = cy + ih / 2;
-        let r = (4 + 8 * c) * (0.5 + 0.5 * pres) + 1;
-        // the drop's tip: from the island's edge to just past the middle
-        let len = gap / 2 * pres + (pres > 0.98 ? hf : 0);
+        let rr = oh / 2;
+        let ocy = ot + rr;
         let e = side > 0 ? x1 : x2;
-        let tip = e + side * len;
-        let b = 0.3 * (len + r);
-        return "M " + (e - side * r) + " " + top
-            + " C " + (e + side * len * 0.2) + " " + top + " " + (tip - side * b) + " " + (cy - h) + " " + tip + " " + (cy - h)
+        // the end's circle centre
+        let ccx = e - side * rr;
+        // where the drop leaves the circle: near the middle when small,
+        // higher up the curve when grown
+        let th = (14 + 46 * pres) * 1deg;
+        let px = ccx + side * rr * cos(th);
+        let pyt = ocy - rr * sin(th);
+        let pyb = ocy + rr * sin(th);
+        // tangent of the circle there, heading out and toward the middle
+        let tx = side * sin(th);
+        let ty = cos(th);
+        // the tip is measured from the island's edge (just past the middle
+        // once grown, so the two drops overlap)
+        let tip = e + side * (gap / 2 * pres + (pres > 0.98 ? hf + 1 : 0));
+        let len = abs(tip - px);
+        let h = min(hf * (0.6 + 0.4 * pres), rr * sin(th) * 0.9) + soft;
+        let cy = ocy + (cym - ocy) * pres;
+        let k1 = len * 0.35;
+        let b = len * 0.3;
+        return "M " + px + " " + (pyt - soft * 0.2)
+            + " C " + (px + tx * k1) + " " + (pyt + ty * k1) + " " + (tip - side * b) + " " + (cy - h) + " " + tip + " " + (cy - h)
             + " A " + h + " " + h + " 0 0 " + (side > 0 ? 1 : 0) + " " + tip + " " + (cy + h)
-            + " C " + (tip - side * b) + " " + (cy + h) + " " + (e + side * len * 0.2) + " " + bot + " " + (e - side * r) + " " + bot + " Z";
+            + " C " + (tip - side * b) + " " + (cy + h) + " " + (px + tx * k1) + " " + (pyb - ty * k1) + " " + px + " " + (pyb + soft * 0.2)
+            + " L " + ccx + " " + ocy + " Z";
     }
     // a liquid neck between two shapes facing each other (x1: right edge
     // of the left one, x2: left edge of the right one)
@@ -980,18 +1000,18 @@ export component BarWindow inherits Window {
     // the drops, three layers each: two faint wider ones under the real
     // one feather its edge (Slint cannot blur a shape)
     for n in [
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 1.4, op: 0.18 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 1.4, op: 0.18 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 1.4, op: 0.18 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 1.4, op: 0.18 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 0.7, op: 0.4 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 0.7, op: 0.4 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 0.7, op: 0.4 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 0.7, op: 0.4 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 0, op: 1 },
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 0, op: 1 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 0, op: 1 },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 0, op: 1 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 1.4, op: 0.18 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 1.4, op: 0.18 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 1.4, op: 0.18 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 1.4, op: 0.18 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 0.7, op: 0.4 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 0.7, op: 0.4 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 0.7, op: 0.4 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 0.7, op: 0.4 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: status.y / 1px, oh: status.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: 1, soft: 0, op: 1 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (status.y + status.height / 2 + pill.y + pill.height / 2) / 2 / 1px, side: -1, soft: 0, op: 1 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: pill.y / 1px, oh: pill.height / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: 1, soft: 0, op: 1 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, ot: apps.y / 1px, oh: root.ih / 1px, m: (pill.y + pill.height / 2 + apps.y + root.ih / 2) / 2 / 1px, side: -1, soft: 0, op: 1 },
     ]: Path {
         x: 0;
         y: 0;
@@ -1001,7 +1021,7 @@ export component BarWindow inherits Window {
         viewbox-height: self.height / 1px;
         visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
         opacity: n.op;
-        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, n.soft, n.side);
+        commands: root.bridge(n.a, n.b, n.ot, n.oh, n.m, root.reach, root.join-k, n.soft, n.side);
         fill: root.bridge-brush(n.a, n.b);
     }
 
@@ -2546,11 +2566,12 @@ export component BarWindow inherits Window {
                         }
                     }
                     if root.focus-active && !root.timer-active: Text {
-                        text: "until " + root.focus-until;
-                        color: root.muted-c;
-                        font-size: 12px;
-                        font-weight: 650;
+                        text: root.pill-time;
+                        color: root.ring-c;
+                        font-size: 12.5px;
+                        font-weight: 700;
                         vertical-alignment: center;
+                        animate color { duration: 500ms; }
                     }
                     if root.timer-active: HorizontalLayout {
                         spacing: 4px;
@@ -2561,13 +2582,14 @@ export component BarWindow inherits Window {
                                 width: 14px;
                                 height: 14px;
                                 name: "timer";
-                                tint: root.orange;
+                                tint: root.ring-c;
                                 stroke-w: 1.5px;
                             }
                         }
                         Text {
-                            text: root.timer-text;
-                            color: root.orange;
+                            text: root.pill-time;
+                            color: root.ring-c;
+                            animate color { duration: 500ms; }
                             font-size: 12.5px;
                             font-weight: 700;
                             vertical-alignment: center;

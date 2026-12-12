@@ -131,6 +131,7 @@ struct Texts {
     timer_frac: f32,
     focus_active: bool,
     focus_until: String,
+    pill_time: String,
     focus_frac: f32,
     notif_denied: bool,
     notif_peek: bool,
@@ -1765,6 +1766,16 @@ fn ago(secs: i64) -> String {
     }
 }
 
+/// The pill's time: "until 14:30" while more than 5 minutes are left, then
+/// a countdown.
+fn pill_time(left: Duration) -> String {
+    if left > Duration::from_secs(300) {
+        format!("until {}", clock_in(left))
+    } else {
+        fmt_mmss(left.as_millis() as u64 + 999)
+    }
+}
+
 fn clock_in(d: Duration) -> String {
     (chrono::Local::now() + chrono::Duration::from_std(d).unwrap_or_default()).format("%H:%M").to_string()
 }
@@ -2047,6 +2058,7 @@ fn tick_texts(shared: &Shared) {
         } else {
             t.timer_active = true;
             t.timer_text = fmt_mmss(left.as_millis() as u64 + 999);
+            t.pill_time = pill_time(left);
             t.timer_frac = c.frac(now);
         }
     }
@@ -2068,6 +2080,9 @@ fn tick_texts(shared: &Shared) {
         } else {
             t.focus_active = true;
             t.focus_until = clock_in(left);
+            if !t.timer_active {
+                t.pill_time = pill_time(left);
+            }
             t.focus_frac = c.frac(now);
         }
     }
@@ -2290,6 +2305,7 @@ fn tick_texts(shared: &Shared) {
         push!(timer_frac, set_timer_frac);
         push!(focus_active, set_focus_active);
         push!(focus_until, set_focus_until);
+        push!(pill_time, set_pill_time);
         push!(focus_frac, set_focus_frac);
         push!(notif_denied, set_notif_denied);
         push!(notif_peek, set_notif_peek);
