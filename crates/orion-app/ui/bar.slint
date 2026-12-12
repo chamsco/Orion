@@ -347,29 +347,34 @@ export component BarWindow inherits Window {
     // edge of the left one, x2: left edge of the right one)
     // Only when they come within `reach` px (the pill growing or sliding
     // into its neighbour); the closer, the thicker, always slim.
-    pure function bridge(x1: float, x2: float, cy: float, reach: float) -> string {
-        // Like two drops of water: the closer the islands, the fuller the
-        // neck; pulled apart it thins and snaps. Each side meets its island
-        // with a rounded (concave) corner at the top and bottom.
+    pure function bridge(x1: float, x2: float, cy: float, reach: float, pres: float, soft: float) -> string {
+        // Charles's values from the join playground (2026-12-12): snap 26px,
+        // neck 54% of the island height close up and 14% far, flare 12px,
+        // softness 64%. `pres` grows the neck in (0..1); `soft` widens it
+        // for the faint soft edge drawn behind.
         let gap = x2 - x1;
-        if (!root.liquid || gap >= reach || reach <= 0) {
+        if (!root.liquid || gap >= reach || reach <= 0 || pres <= 0.001) {
             return "M 0 0 Z";
         }
-        let k = 1 - max(0, gap) / reach;
+        let c = 1 - max(0, gap) / reach;
+        let w = (0.14 + (0.54 - 0.14) * c * c) * pres;
+        if (w <= 0.01) {
+            return "M 0 0 Z";
+        }
         let ih = root.ih / 1px;
-        let top = cy - ih / 2;
-        let bot = cy + ih / 2;
-        // half height of the neck at its waist
-        let h = ih / 2 * (0.12 + 0.6 * k * k);
-        // how far the rounded corner reaches into each island
-        let r = 4 + 9 * k;
+        let h = ih / 2 * w + soft;
+        let top = cy - ih / 2 - soft * 0.4;
+        let bot = cy + ih / 2 + soft * 0.4;
+        let r = 12 * (0.4 + 0.6 * c) * pres + 1 + soft;
         let m = (x1 + x2) / 2;
+        let a = gap * 0.1;
+        let b = max(gap * 0.2, 1) + 0.64 * (gap / 2 + r);
         return "M " + (x1 - r) + " " + top
-            + " C " + (x1 + gap * 0.1) + " " + top + " " + (m - gap * 0.2) + " " + (cy - h) + " " + m + " " + (cy - h)
-            + " C " + (m + gap * 0.2) + " " + (cy - h) + " " + (x2 - gap * 0.1) + " " + top + " " + (x2 + r) + " " + top
+            + " C " + (x1 + a) + " " + top + " " + (m - b) + " " + (cy - h) + " " + m + " " + (cy - h)
+            + " C " + (m + b) + " " + (cy - h) + " " + (x2 - a) + " " + top + " " + (x2 + r) + " " + top
             + " L " + (x2 + r) + " " + bot
-            + " C " + (x2 - gap * 0.1) + " " + bot + " " + (m + gap * 0.2) + " " + (cy + h) + " " + m + " " + (cy + h)
-            + " C " + (m - gap * 0.2) + " " + (cy + h) + " " + (x1 + gap * 0.1) + " " + bot + " " + (x1 - r) + " " + bot + " Z";
+            + " C " + (x2 - a) + " " + bot + " " + (m + b) + " " + (cy + h) + " " + m + " " + (cy + h)
+            + " C " + (m - b) + " " + (cy + h) + " " + (x1 + a) + " " + bot + " " + (x1 - r) + " " + bot + " Z";
     }
     // a liquid neck between two shapes facing each other (x1: right edge
     // of the left one, x2: left edge of the right one)
@@ -560,8 +565,8 @@ export component BarWindow inherits Window {
         { x: root.u-x-t, y: root.top, w: root.u-shown ? root.u-w : 0px, h: root.ih, r: root.ih / 2 },
         { x: root.u-card-x-t, y: root.top + root.ih - 2px, w: root.u-card > 0 && root.u-shown ? root.u-card-w : 0px, h: root.u-card-h + 8px + root.jg, r: 20px },
         { x: root.switch-x-t, y: root.switch-y-t - 12px, w: root.switch-open ? root.switch-w : 0px, h: root.switch-h + 12px, r: 24px },
-        { x: status.x + status.width - 6px, y: root.top + 7px, w: root.status-visible && pill.x - status.x - status.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
-        { x: pill.x + pill.width - 6px, y: root.top + 7px, w: !root.pill-open && !root.start-open && apps.x - pill.x - pill.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
+        { x: status.x + status.width - 6px, y: root.top + 7px, w: root.join-k > 0.001 && root.status-visible && pill.x - status.x - status.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
+        { x: pill.x + pill.width - 6px, y: root.top + 7px, w: root.join-k > 0.001 && !root.pill-open && !root.start-open && apps.x - pill.x - pill.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
         { x: root.set-x, y: root.top + root.ih - 3px, w: root.settings-open ? root.set-w : 0px, h: root.set-y - root.top - root.ih + 8px, r: 0px },
         { x: root.st-card-x-t, y: root.top + root.ih - 4px, w: root.st-shown ? root.st-card-w : 0px, h: root.st-card-h + 4px + root.jg, r: 20px },
     ];
@@ -614,7 +619,7 @@ export component BarWindow inherits Window {
         let s2 = (x1 + x2) / 2 / w * 100%;
         let s3 = x2 / w * 100%;
         let c = root.island-bottom;
-        let f = root.island-bottom.darker(0.25);
+        let f = root.island-bottom.darker(0.39);
         return @linear-gradient(90deg, c 0%, c s1, f s2, c s3, c 100%);
     }
     pure function join-path(ax: float, aw: float, ib: float, px: float, py: float, pw: float, ph: float, pinch: float) -> string {
@@ -963,7 +968,11 @@ export component BarWindow inherits Window {
     // Separate at rest. When the pill moves or grows to within a few px of
     // a neighbour, a slim liquid waist joins them (Charles's rule).
     // further apart than this (the pill sliding away), they let go
-    property <float> reach: root.touching ? 26 : 0;
+    property <float> reach: 26;
+    // the necks grow in over 800ms when Settings or Alt+Tab opens, and let go
+    property <float> join-k: root.touching ? 1 : 0;
+    animate join-k { duration: 800ms; easing: cubic-bezier(0.25, 1, 0.4, 1); }
+    // soft edge: a slightly wider neck, faint, behind the real one
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
@@ -974,8 +983,23 @@ export component BarWindow inherits Window {
         height: root.height;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        visible: root.boot-done && n.on && !root.pill-open && !root.start-open;
-        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach);
+        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
+        opacity: 0.4;
+        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, 1.1);
+        fill: root.bridge-brush(n.a, n.b);
+    }
+    for n in [
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
+    ]: Path {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
+        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, 0);
         fill: root.bridge-brush(n.a, n.b);
     }
 
