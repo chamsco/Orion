@@ -357,7 +357,9 @@ export component BarWindow inherits Window {
             return "M 0 0 Z";
         }
         let c = 1 - max(0, gap) / reach;
-        let w = (0.14 + (0.54 - 0.14) * c * c) * pres;
+        // thinned to Oriel's water join (Charles, 2026-12-12): about 15% of
+        // the island height at the normal 10px gap, 25% when nearly touching
+        let w = (0.09 + 0.16 * c * c) * pres;
         if (w <= 0.01) {
             return "M 0 0 Z";
         }
@@ -368,7 +370,7 @@ export component BarWindow inherits Window {
         let r = 12 * (0.4 + 0.6 * c) * pres + 1 + soft;
         let m = (x1 + x2) / 2;
         let a = gap * 0.1;
-        let b = max(gap * 0.2, 1) + 0.64 * (gap / 2 + r);
+        let b = max(gap * 0.2, 1) + 0.3 * (gap / 2 + r);
         return "M " + (x1 - r) + " " + top
             + " C " + (x1 + a) + " " + top + " " + (m - b) + " " + (cy - h) + " " + m + " " + (cy - h)
             + " C " + (m + b) + " " + (cy - h) + " " + (x2 - a) + " " + top + " " + (x2 + r) + " " + top
@@ -554,7 +556,7 @@ export component BarWindow inherits Window {
     out property <[HitRect]> hit-rects: [
         { x: root.mem-x-t, y: root.top, w: root.mem-w-t, h: root.ih, r: root.ih / 2 },
         { x: root.status-x-t, y: root.top, w: root.status-w-t, h: root.status-h-t, r: root.status-r-t },
-        { x: root.pill-reg-x - (root.ring-on ? 3px : 0px), y: root.top - (root.ring-on ? 3px : 0px), w: root.pill-reg-w + (root.ring-on ? 6px : 0px), h: root.pill-h-t + (root.ring-on ? 6px : 0px), r: root.pill-r-t + (root.ring-on ? 3px : 0px) },
+        { x: root.pill-reg-x, y: root.top, w: root.pill-reg-w, h: root.pill-h-t, r: root.pill-r-t },
         { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih + (root.bulge-i >= 0 ? root.bulge + 2px : 0px), r: root.ih / 2 },
         { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.tip-shown ? root.tip-w : 0px, h: 24px, r: 12px },
         { x: root.menu-x-e, y: root.menu-y-e - (root.menu-joined ? 12px : 0px), w: root.menu-open ? root.menu-w : 0px, h: root.menu-h + (root.menu-joined ? 12px : 0px), r: 14px },
@@ -2894,7 +2896,10 @@ export component BarWindow inherits Window {
         height: root.height;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        commands: root.ring-path((pill.x - 0.5px) / 1px, (pill.y - 0.5px) / 1px, (pill.width + 1px) / 1px, (pill.height + 1px) / 1px, (pill.border-radius + 0.5px) / 1px, self.f);
+        // the stroke sits just inside the pill's own edge, so the ring IS the
+        // pill's outline (centred on the edge, half of it hung outside, over
+        // the frosted glass's margin, and read as a gap)
+        commands: root.ring-path((pill.x + 1.25px) / 1px, (pill.y + 1.25px) / 1px, (pill.width - 2.5px) / 1px, (pill.height - 2.5px) / 1px, (pill.border-radius - 1.25px) / 1px, self.f);
         stroke: self.late ? #ff4d4f : root.timer-active ? root.orange : root.accent;
         stroke-width: 2.5px;
         fill: transparent;
