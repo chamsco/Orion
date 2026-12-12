@@ -78,6 +78,24 @@ pub struct Strip {
 
 impl Strip {
     pub fn new(x: i32, y: i32, w: i32, hgt: i32, tint_argb: u32) -> Option<Strip> {
+        Self::make(x, y, w, hgt, tint_argb, true)
+    }
+
+    /// The blur under the islands and panels: a window as big as the bar,
+    /// cut to the islands' shapes (`set_shape`), just under the bar. Not
+    /// layered, so the blur follows the cut exactly.
+    pub fn pane(x: i32, y: i32, w: i32, hgt: i32, tint_argb: u32) -> Option<Strip> {
+        let s = Self::make(x, y, w, hgt, tint_argb, false)?;
+        // nothing shows until the shape is set
+        super::overlay::set_region(s.h, &[], 1.0);
+        Some(s)
+    }
+
+    pub fn set_shape(&self, rects: &[orion_core::layout::HitRect], scale: f32) {
+        super::overlay::set_region(self.h, rects, scale);
+    }
+
+    fn make(x: i32, y: i32, w: i32, hgt: i32, tint_argb: u32, layered: bool) -> Option<Strip> {
         unsafe {
             let inst = GetModuleHandleW(PCWSTR::null()).ok()?;
             let class = w!("OrionGlassStrip");
@@ -88,13 +106,21 @@ impl Strip {
                 ..Default::default()
             };
             RegisterClassW(&wc); // fails harmlessly when already registered
-            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_LAYERED;
+            let mut ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
+            if layered {
+                ex |= WS_EX_LAYERED;
+            }
             let hw = CreateWindowExW(ex, class, w!(""), WS_POPUP, x, y, w, hgt, None, None, Some(inst.into()), None).ok()?;
-            // fully opaque layer: the accent draws the blur, nothing else
-            let _ = SetLayeredWindowAttributes(hw, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+            if layered {
+                // fully opaque layer: the accent draws the blur, nothing else
+                let _ = SetLayeredWindowAttributes(hw, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+            }
             let pref = DWMWCP_DONOTROUND;
             let _ = DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, 4);
             let raw = hw.0 as RawHwnd;
+            if !layered {
+                super::overlay::set_region(raw, &[], 1.0);
+            }
             set(raw, true, tint_argb);
             let _ = ShowWindow(hw, SW_SHOWNOACTIVATE);
             Some(Strip { h: raw, rect: (x, y, w, hgt), tint: tint_argb })
@@ -108,8 +134,13 @@ impl Strip {
             set(self.h, true, tint_argb);
         }
         let after = above.map(hwnd).unwrap_or(HWND_TOPMOST);
+        // only move it when needed (this runs once a second)
+        let mut flags = SWP_NOACTIVATE;
+        if self.rect == (x, y, w, hgt) {
+            flags |= SWP_NOMOVE | SWP_NOSIZE;
+        }
         unsafe {
-            let _ = SetWindowPos(hwnd(self.h), Some(after), x, y, w, hgt, SWP_NOACTIVATE);
+            let _ = SetWindowPos(hwnd(self.h), Some(after), x, y, w, hgt, flags);
         }
         self.rect = (x, y, w, hgt);
     }

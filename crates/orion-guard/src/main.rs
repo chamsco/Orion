@@ -33,6 +33,12 @@ fn orion_exe() -> PathBuf {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Claude Code's status line (the plan usage widget's data): quick, and
+    // nothing else of the guard runs
+    if args.iter().any(|a| a == orion_platform::claude_usage::FLAG) {
+        orion_platform::claude_usage::hook_main();
+        return;
+    }
     if args.iter().any(|a| a == "--restore") {
         restore();
         log("manual restore done");

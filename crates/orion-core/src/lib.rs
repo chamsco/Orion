@@ -8,3 +8,4 @@ pub mod quickevent;
 pub mod layout;
 pub mod pill;
 pub mod theme;
+pub mod usage;

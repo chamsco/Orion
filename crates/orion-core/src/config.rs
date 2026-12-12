@@ -15,6 +15,22 @@ pub struct Config {
     pub search: SearchConfig,
     pub calendar: CalendarConfig,
     pub ai: AiConfig,
+    pub widgets: WidgetsConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WidgetsConfig {
+    /// The Claude plan usage pill, right of the apps.
+    pub claude_usage: bool,
+    /// Show made-up figures (marked "Sample data") instead of real ones.
+    pub sample: bool,
+}
+
+impl Default for WidgetsConfig {
+    fn default() -> Self {
+        Self { claude_usage: true, sample: false }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -136,6 +152,9 @@ pub struct AppearanceConfig {
     pub glass: bool,
     /// A frosted strip from edge to edge behind the islands.
     pub glass_bar: bool,
+    /// Liquid joins: peeks and cards stay joined to their island by a
+    /// liquid neck, and islands that touch flow into each other.
+    pub liquid: bool,
 }
 
 impl AppearanceConfig {
@@ -182,6 +201,9 @@ pub struct PanelConfig {
     pub alert_seconds: u32,
     /// Synced lyrics under the music (LRCLIB).
     pub lyrics: bool,
+    /// The sung part of the line lights up word by word (still rough on
+    /// some songs, so off by default).
+    pub lyrics_follow: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -267,6 +289,7 @@ impl Default for Config {
             search: SearchConfig::default(),
             calendar: CalendarConfig::default(),
             ai: AiConfig::default(),
+            widgets: WidgetsConfig::default(),
         }
     }
 }
@@ -312,6 +335,7 @@ impl Default for AppearanceConfig {
             tint: "subtle".into(),
             glass: true,
             glass_bar: false,
+            liquid: true,
         }
     }
 }
@@ -335,6 +359,7 @@ impl Default for PanelConfig {
             stash_alerts: true,
             alert_seconds: 5,
             lyrics: true,
+            lyrics_follow: false,
         }
     }
 }

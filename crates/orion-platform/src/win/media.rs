@@ -31,6 +31,9 @@ pub struct MediaSnapshot {
     /// Changes whenever the track changes; use it to know when to rebuild artwork.
     pub track_rev: u64,
     pub artwork: Option<Arc<Artwork>>,
+    /// The app playing it (its AppUserModelID, e.g. `Spotify.exe`,
+    /// `MSEdge`, or a packaged app's `Package_x!App`).
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -134,6 +137,7 @@ fn read(s: &GlobalSystemMediaTransportControlsSession) -> windows::core::Result<
         duration_ms: end.saturating_sub(start),
         track_rev: 0,
         artwork: None,
+        source: s.SourceAppUserModelId().map(|h| h.to_string_lossy()).unwrap_or_default(),
     })
 }
 

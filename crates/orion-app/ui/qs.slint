@@ -9,7 +9,7 @@ component RoundButton inherits Rectangle {
     height: 34px;
     border-radius: 17px;
     background: root.on ? root.pal.tile-light : ta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
-    animate background { duration: 140ms; }
+    animate background { duration: 180ms; }
     ta := TouchArea { clicked => { root.clicked(); } }
     @children
 }
@@ -25,7 +25,7 @@ component QsTile inherits Rectangle {
     callback more();
     border-radius: 18px;
     background: root.on ? root.pal.tile-on : root.pal.card;
-    animate background { duration: 180ms; }
+    animate background { duration: 220ms; }
     Rectangle {
         border-radius: root.border-radius;
         background: ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
@@ -38,7 +38,7 @@ component QsTile inherits Rectangle {
         height: 32px;
         border-radius: 16px;
         background: root.on ? root.pal.on-tile : Ink.fg.with-alpha(0.078);
-        animate background { duration: 180ms; }
+        animate background { duration: 220ms; }
         if root.wifi-level >= 0: WifiIcon {
             x: 8px;
             y: 7px;
@@ -99,7 +99,7 @@ component QsButton inherits Rectangle {
     callback clicked();
     border-radius: 14px;
     background: root.on ? root.pal.tile-on : root.pal.card;
-    animate background { duration: 160ms; }
+    animate background { duration: 200ms; }
     Rectangle {
         border-radius: root.border-radius;
         background: ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
@@ -250,7 +250,7 @@ export component QuickSettings inherits Rectangle {
                     height: parent.height;
                     border-radius: 19px;
                     background: root.pal.tile-light;
-                    animate width { duration: root.dragging ? 0ms : 180ms; easing: ease-out; }
+                    animate width { duration: root.dragging ? 0ms : 220ms; easing: ease-out; }
                 }
                 Icon {
                     x: 13px;

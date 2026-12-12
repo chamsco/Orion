@@ -1,0 +1,298 @@
+// The plan usage widget: a pill on the bar and its peek card. The numbers
+// come from Claude Code's status line (or sample data, clearly marked).
+import { Palette, Ink } from "parts.slint";
+
+export struct UsageDay {
+    label: string,
+    num: int,
+    // share of the tallest bar, 0..1
+    v: float,
+    future: bool,
+    today: bool,
+}
+
+// Claude's colours: the warm orange of its mark, and two yellows for the rings
+export global UsageInk {
+    out property <color> mark: #d97757;
+    out property <color> week: #f2c94c;
+    out property <color> session: #f7e08f;
+}
+
+// A sun-burst mark (our own drawing), on a 16x16 grid
+export component Burst inherits Path {
+    in property <color> tint: white;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: root.tint;
+    stroke-width: 1.7px;
+    commands: "M 8 1.6 L 8 14.4 M 1.6 8 L 14.4 8 M 3.5 3.5 L 12.5 12.5 M 12.5 3.5 L 3.5 12.5 M 5.5 1.9 L 10.5 14.1 M 1.9 10.5 L 14.1 5.5";
+}
+
+// An arc from the top, clockwise, `frac` of the way round
+export component Arc inherits Path {
+    in property <float> frac;
+    in property <length> size: 80px;
+    in property <length> thick: 8px;
+    in property <brush> tint;
+    property <float> r: (self.size - self.thick) / 2 / 1px;
+    property <float> c: self.size / 2 / 1px;
+    property <float> f: clamp(root.frac, 0, 0.9999);
+    width: root.size;
+    height: root.size;
+    viewbox-width: self.size / 1px;
+    viewbox-height: self.size / 1px;
+    stroke: root.tint;
+    stroke-width: root.thick;
+    fill: transparent;
+    stroke-line-cap: round;
+    commands: root.f <= 0.001 ? "M 0 0" :
+        "M " + root.c + " " + (root.c - root.r)
+        + " A " + root.r + " " + root.r + " 0 " + (root.f > 0.5 ? 1 : 0) + " 1 "
+        + (root.c + root.r * sin(root.f * 360deg)) + " " + (root.c - root.r * cos(root.f * 360deg));
+}
+
+export component UsagePill inherits Rectangle {
+    in property <Palette> pal;
+    in property <float> session;
+    in property <float> week;
+    in property <string> session-left;
+    out property <length> want-w: row.preferred-width + 16px;
+    row := HorizontalLayout {
+        x: 8px;
+        spacing: 6px;
+        alignment: start;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            background: UsageInk.mark;
+            Burst { width: 11px; height: 11px; tint: white; }
+        }
+        Text {
+            text: round(root.session) + "%";
+            color: root.pal.text;
+            font-size: 12.5px;
+            font-weight: 750;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.session-left;
+            color: root.pal.muted;
+            font-size: 11.5px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 2px; }
+        Rectangle {
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            Rectangle { border-radius: 7.5px; border-width: 2.4px; border-color: Ink.fg.with-alpha(0.14); }
+            Arc { size: 15px; thick: 2.4px; frac: root.week / 100; tint: UsageInk.week; }
+        }
+        Text {
+            text: "7d " + round(root.week) + "%";
+            color: root.pal.text;
+            font-size: 12px;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <Palette> pal;
+    height: 18px;
+    width: t.preferred-width + 14px;
+    border-radius: 9px;
+    background: Ink.fg.with-alpha(0.09);
+    t := Text {
+        text: root.text;
+        color: root.pal.text;
+        font-size: 10.5px;
+        font-weight: 700;
+    }
+}
+
+component Legend inherits Rectangle {
+    in property <Palette> pal;
+    in property <color> dot;
+    in property <string> name;
+    in property <string> value;
+    in property <string> note;
+    height: 22px;
+    Rectangle {
+        x: 0;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.dot;
+    }
+    Text {
+        x: 16px;
+        text: root.name;
+        color: root.pal.text;
+        font-size: 12.5px;
+        font-weight: 750;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 76px;
+        text: root.value;
+        color: root.pal.text;
+        font-size: 12.5px;
+        font-weight: 750;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 116px;
+        width: parent.width - 116px;
+        text: root.note;
+        color: root.pal.muted;
+        font-size: 11px;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+}
+
+export component UsagePeek inherits Rectangle {
+    in property <Palette> pal;
+    in property <bool> sample;
+    in property <float> session;
+    in property <float> week;
+    in property <string> session-left;
+    in property <string> week-reset;
+    in property <string> model;
+    in property <string> per-day;
+    in property <string> pace;
+    in property <[UsageDay]> days;
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Claude plan usage";
+                color: root.pal.muted;
+                font-size: 11.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            if root.sample: Chip { text: "Sample data"; pal: root.pal; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 10px;
+                background: UsageInk.mark;
+                Burst { width: 20px; height: 20px; tint: white; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: "Claude"; color: root.pal.text; font-size: 16px; font-weight: 800; vertical-alignment: center; }
+                    if root.model != "": Chip { text: root.model; pal: root.pal; y: 3px; }
+                }
+                Text { text: "Plan limits, as Claude Code last told them"; color: root.pal.muted; font-size: 11px; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Rectangle {
+                width: 84px;
+                height: 84px;
+                // tracks
+                Rectangle { border-radius: 42px; border-width: 8px; border-color: Ink.fg.with-alpha(0.1); }
+                Rectangle { x: 11px; y: 11px; width: 62px; height: 62px; border-radius: 31px; border-width: 6px; border-color: Ink.fg.with-alpha(0.07); }
+                Arc { size: 84px; thick: 8px; frac: root.week / 100; tint: UsageInk.week; }
+                Arc { x: 11px; y: 11px; size: 62px; thick: 6px; frac: root.session / 100; tint: UsageInk.session; }
+                Text {
+                    y: 24px;
+                    text: max(0, round(100 - root.week));
+                    color: root.pal.text;
+                    font-size: 20px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    width: parent.width;
+                }
+                Text {
+                    y: 49px;
+                    text: "LEFT";
+                    color: root.pal.muted;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    width: parent.width;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Legend { pal: root.pal; dot: UsageInk.week; name: "Weekly"; value: round(root.week) + "%"; note: root.week-reset == "" ? "" : "resets " + root.week-reset; }
+                Legend { pal: root.pal; dot: UsageInk.session; name: "Session"; value: round(root.session) + "%"; note: root.session-left == "" ? "" : "resets in " + root.session-left; }
+                Legend { pal: root.pal; dot: Ink.fg.with-alpha(0.25); name: "Left"; value: max(0, round(100 - root.week)) + "%"; note: root.per-day; }
+            }
+        }
+        Text { text: "The week, day by day"; color: root.pal.muted; font-size: 11.5px; font-weight: 700; }
+        Rectangle {
+            height: 96px;
+            border-radius: 12px;
+            background: Ink.fg.with-alpha(0.05);
+            HorizontalLayout {
+                padding: 10px;
+                padding-top: 8px;
+                spacing: 6px;
+                for d in root.days: VerticalLayout {
+                    spacing: 3px;
+                    alignment: end;
+                    Rectangle {
+                        height: 48px;
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            width: 18px;
+                            border-radius: 6px;
+                            background: Ink.fg.with-alpha(0.08);
+                        }
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            width: 18px;
+                            y: parent.height - self.height;
+                            height: d.future ? 0px : max(4px, parent.height * d.v);
+                            border-radius: 6px;
+                            background: UsageInk.week;
+                            opacity: d.today ? 1 : 0.85;
+                            animate height { duration: 500ms; easing: ease-out; }
+                        }
+                    }
+                    Text {
+                        text: d.label;
+                        color: d.today ? root.pal.text : root.pal.muted;
+                        font-size: 10.5px;
+                        font-weight: d.today ? 800 : 650;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: d.num;
+                        color: root.pal.muted;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+        Text { text: root.pace; color: root.pal.muted; font-size: 11.5px; wrap: word-wrap; }
+        if root.sample: Text { text: "Made-up figures, to show what it looks like. Connect Claude Code in Settings → Widgets."; color: root.pal.muted.with-alpha(0.75); font-size: 10.5px; wrap: word-wrap; }
+    }
+}

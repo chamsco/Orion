@@ -103,7 +103,7 @@ export global Ink {
     out property <color> fg: Ink.light ? #15171d : #ffffff;
 }
 
-// Shared motion: quick, with a little overshoot, like the reference.
+// Shared motion: quick and calm, only a touch of overshoot.
 export global Motion {
     out property <duration> fast: 260ms;
     out property <duration> morph: 300ms;
@@ -261,7 +261,7 @@ export component IconButton inherits Rectangle {
     height: self.size;
     border-radius: self.size / 2;
     background: ta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
-    animate background { duration: 120ms; }
+    animate background { duration: 150ms; }
     Path {
         viewbox-width: 16;
         viewbox-height: 16;
@@ -289,7 +289,7 @@ export component Card inherits Rectangle {
     Rectangle {
         border-radius: root.border-radius;
         background: root.hoverable && ta.has-hover ? Ink.fg.with-alpha(0.071) : transparent;
-        animate background { duration: 120ms; }
+        animate background { duration: 150ms; }
     }
     Rectangle {
         x: root.border-radius * 0.6;
@@ -311,7 +311,7 @@ export component Chip inherits Rectangle {
     background: ta.has-hover ? @linear-gradient(180deg, #ffffff30 0%, #ffffff1c 100%) : @linear-gradient(180deg, #ffffff20 0%, #ffffff0e 100%);
     border-width: 1px;
     border-color: Ink.fg.with-alpha(0.078);
-    animate background { duration: 120ms; }
+    animate background { duration: 150ms; }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
@@ -333,10 +333,18 @@ export component Wave inherits Rectangle {
     in property <float> level;
     in property <color> tint;
     width: 18px;
+    // 20 steps a second is plenty for five 2 px bars, and far cheaper than
+    // redrawing the whole bar every frame while music plays
+    property <duration> clock;
+    Timer {
+        interval: 50ms;
+        running: root.live;
+        triggered => { root.clock += 50ms; }
+    }
     for k in 5: Rectangle {
         property <float> still: k == 2 ? 1.0 : (k == 1 || k == 3) ? 0.62 : 0.3;
         property <float> amp: 0.45 + min(1, root.level * 2.2) * 0.55;
-        property <float> phase: root.live ? (sin(animation-tick() / 520ms * 360deg + k * 77deg) + 1) / 2 * amp : still * 0.75;
+        property <float> phase: root.live ? (sin(root.clock / 520ms * 360deg + k * 77deg) + 1) / 2 * amp : still * 0.75;
         x: k * 3.6px;
         width: 2px;
         height: 2px + self.phase * (k == 0 || k == 4 ? 6px : 11px);

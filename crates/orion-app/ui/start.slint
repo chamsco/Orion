@@ -47,7 +47,7 @@ component PowerButton inherits Rectangle {
     height: 34px;
     border-radius: 17px;
     background: root.armed ? #ff7a7a40 : ta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
-    animate background { duration: 140ms; }
+    animate background { duration: 180ms; }
     Icon {
         x: 9px;
         y: 9px;
@@ -321,7 +321,7 @@ export component StartPanel inherits Rectangle {
                 height: 44px;
                 border-radius: 12px;
                 background: k == root.sel ? Ink.fg.with-alpha(0.11) : sta.has-hover ? Ink.fg.with-alpha(0.063) : transparent;
-                animate background { duration: 120ms; }
+                animate background { duration: 150ms; }
                 AppIcon {
                     x: 10px;
                     y: 7px;

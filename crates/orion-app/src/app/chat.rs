@@ -275,10 +275,10 @@ pub(super) fn theme(app: &App) {
     let t = &app.theme;
     ui.global::<Ink>().set_light(app.light);
     let g = ui.global::<SetTheme>();
-    g.set_top(color(t.island_top));
-    g.set_bottom(color(t.island_bottom));
-    g.set_mid(color(t.panel_mid));
-    g.set_panel(color(t.panel_bottom));
+    g.set_top(color(opaque(t.island_top)));
+    g.set_bottom(color(opaque(t.island_bottom)));
+    g.set_mid(color(opaque(t.panel_mid)));
+    g.set_panel(color(opaque(t.panel_bottom)));
     g.set_card(color(t.card));
     g.set_accent(color(t.accent));
     g.set_text(color(t.text));

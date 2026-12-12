@@ -18,9 +18,10 @@ import { QuickSettings } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem, SetTheme, SetFlash, FindHit } from "settings.slint";
+import { UsagePill, UsagePeek, UsageDay } from "usage.slint";
 import { ChatWindow, ChatTurn, ChatSummary } from "chat.slint";
 export { MemApp, MemSplit, WpItem, SwitchItem } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, WxNow, WxHour, WxDay }
+export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, UsageDay, WxNow, WxHour, WxDay }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -44,7 +45,7 @@ export component BarWindow inherits Window {
     in-out property <color> tile-light: #f6dcef;
     in-out property <color> on-tile: #2b0f26;
     // wallpaper changes fade the colours instead of snapping
-    animate island-top, island-bottom, accent, accent-soft, text-c, muted-c, glow, panel-mid, panel-bottom, card-c, tile-on, tile-light, on-tile { duration: 700ms; easing: ease-in-out; }
+    animate island-top, island-bottom, accent, accent-soft, text-c, muted-c, glow, panel-mid, panel-bottom, card-c, tile-on, tile-light, on-tile { duration: 880ms; easing: ease-in-out; }
     property <Palette> pal: {
         text: root.text-c, muted: root.muted-c, accent: root.accent, accent-soft: root.accent-soft,
         card: root.card-c, tile-on: root.tile-on, tile-light: root.tile-light, on-tile: root.on-tile,
@@ -80,6 +81,20 @@ export component BarWindow inherits Window {
     in property <[WpItem]> wp-list;
     // 0 closed, 1 peek, 2 picker
     in-out property <int> wp-card: 0;
+    // Appearance → Liquid joins
+    in property <bool> liquid: true;
+    // ---- plan usage widget ----
+    in property <bool> usage-visible;
+    in property <bool> u-sample: true;
+    in property <float> u-session: 34;
+    in property <float> u-week: 58;
+    in property <string> u-session-left: "2h 14m";
+    in property <string> u-week-reset: "lun. 2:46";
+    in property <string> u-model: "Opus";
+    in property <string> u-per-day: "about 19% a day until then";
+    in property <string> u-pace: "At this pace it ends at about 85%.";
+    in property <[UsageDay]> u-days;
+    in-out property <int> u-card: 0;
     callback wp-pick(int);
     callback wp-add();
     callback wp-opened();
@@ -177,14 +192,14 @@ export component BarWindow inherits Window {
     property <string> lyr-cur: root.lyr-now == "" ? root.lyric-a : root.lyr-now;
     property <length> lyr-box: 260px;
     property <length> lyr-fs: max(10.5px, min(13.5px, 13.5px * (root.lyr-box / 1px) / max(1, m-lyr.preferred-width / 1px)));
-    property <length> lyr-wipe: root.lyr-k < 0.99 ? 0px : min(root.lyr-box, m-lyr.preferred-width * root.lyr-fs / 13.5px) * root.lyric-prog;
+    property <length> lyr-wipe: !root.lyrics-follow ? root.lyr-box : root.lyr-k < 0.99 ? 0px : min(root.lyr-box, m-lyr.preferred-width * root.lyr-fs / 13.5px) * root.lyric-prog;
     property <bool> show-lyric: root.has-media && root.playing && root.lyric-a != "" && root.lyric-a != "♪" && !root.focus-active && !root.timer-active;
     property <string> lyr-now;
     property <string> lyr-old;
     property <float> lyr-k: 1;
     property <bool> lyr-snap;
     property <bool> lyr-kick;
-    animate lyr-k { duration: root.lyr-snap ? 0ms : 420ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
+    animate lyr-k { duration: root.lyr-snap ? 0ms : 520ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1); }
     changed lyric-a => {
         root.lyr-old = root.lyr-now;
         root.lyr-now = root.lyric-a;
@@ -276,7 +291,7 @@ export component BarWindow inherits Window {
     // previews over the cards with the same numbers)
     out property <int> switch-cols: max(1, min(min(7, root.switch-items.length), floor((root.width - 80px) / (root.sw-card + root.sw-gap))));
     out property <length> sw-card: 200px;
-    out property <length> sw-thumb: 112px;
+    out property <length> sw-thumb: 134px;
     out property <length> sw-gap: 10px;
     out property <length> sw-pad: 14px;
     property <length> sw-card-h: root.sw-thumb + 46px;
@@ -299,10 +314,10 @@ export component BarWindow inherits Window {
     property <float> grow1: root.started ? 1 : 0;
     property <float> drop2: root.started ? 1 : 0;
     property <float> grow2: root.started ? 1 : 0;
-    animate drop1 { duration: root.boot-anim ? 640ms : 0ms; easing: cubic-bezier(0.3, 1.25, 0.5, 1); }
-    animate grow1 { delay: root.boot-anim ? 500ms : 0ms; duration: root.boot-anim ? 720ms : 0ms; easing: cubic-bezier(0.25, 1.15, 0.4, 1); }
-    animate drop2 { delay: root.boot-anim ? 420ms : 0ms; duration: root.boot-anim ? 640ms : 0ms; easing: cubic-bezier(0.3, 1.25, 0.5, 1); }
-    animate grow2 { delay: root.boot-anim ? 920ms : 0ms; duration: root.boot-anim ? 720ms : 0ms; easing: cubic-bezier(0.25, 1.15, 0.4, 1); }
+    animate drop1 { duration: root.boot-anim ? 800ms : 0ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
+    animate grow1 { delay: root.boot-anim ? 620ms : 0ms; duration: root.boot-anim ? 900ms : 0ms; easing: cubic-bezier(0.22, 1.06, 0.36, 1); }
+    animate drop2 { delay: root.boot-anim ? 520ms : 0ms; duration: root.boot-anim ? 800ms : 0ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
+    animate grow2 { delay: root.boot-anim ? 1150ms : 0ms; duration: root.boot-anim ? 900ms : 0ms; easing: cubic-bezier(0.22, 1.06, 0.36, 1); }
     // Before the islands: the pill falls in as a drop (0: above the
     // screen, 1: landed), says "Orion" (2), then becomes the pill (3).
     in-out property <int> boot-ph: 0;
@@ -313,7 +328,7 @@ export component BarWindow inherits Window {
         root.boot-ph = 0;
     }
     Timer {
-        interval: root.boot-ph == 0 ? 200ms : root.boot-ph == 1 ? 760ms : 1100ms;
+        interval: root.boot-ph == 0 ? 250ms : root.boot-ph == 1 ? 950ms : 1380ms;
         running: root.boot-anim && root.boot-ph < 3;
         triggered => {
             root.boot-ph += 1;
@@ -333,17 +348,28 @@ export component BarWindow inherits Window {
     // Only when they come within `reach` px (the pill growing or sliding
     // into its neighbour); the closer, the thicker, always slim.
     pure function bridge(x1: float, x2: float, cy: float, reach: float) -> string {
+        // Like two drops of water: the closer the islands, the fuller the
+        // neck; pulled apart it thins and snaps. Each side meets its island
+        // with a rounded (concave) corner at the top and bottom.
         let gap = x2 - x1;
-        if (gap >= reach || reach <= 0) {
+        if (!root.liquid || gap >= reach || reach <= 0) {
             return "M 0 0 Z";
         }
         let k = 1 - max(0, gap) / reach;
-        // half thickness in the middle, and where it meets each island
-        let w = 0.6 + 2.6 * k;
-        let hh = 4 + 4 * k;
+        let ih = root.ih / 1px;
+        let top = cy - ih / 2;
+        let bot = cy + ih / 2;
+        // half height of the neck at its waist
+        let h = ih / 2 * (0.12 + 0.6 * k * k);
+        // how far the rounded corner reaches into each island
+        let r = 4 + 9 * k;
         let m = (x1 + x2) / 2;
-        return "M " + (x1 - 5) + " " + (cy - hh) + " Q " + m + " " + (cy - 2 * w + hh) + " " + (x2 + 5) + " " + (cy - hh)
-            + " L " + (x2 + 5) + " " + (cy + hh) + " Q " + m + " " + (cy + 2 * w - hh) + " " + (x1 - 5) + " " + (cy + hh) + " Z";
+        return "M " + (x1 - r) + " " + top
+            + " C " + (x1 + gap * 0.1) + " " + top + " " + (m - gap * 0.2) + " " + (cy - h) + " " + m + " " + (cy - h)
+            + " C " + (m + gap * 0.2) + " " + (cy - h) + " " + (x2 - gap * 0.1) + " " + top + " " + (x2 + r) + " " + top
+            + " L " + (x2 + r) + " " + bot
+            + " C " + (x2 - gap * 0.1) + " " + bot + " " + (m + gap * 0.2) + " " + (cy + h) + " " + m + " " + (cy + h)
+            + " C " + (m - gap * 0.2) + " " + (cy + h) + " " + (x1 + gap * 0.1) + " " + bot + " " + (x1 - r) + " " + bot + " Z";
     }
     // a liquid neck between two shapes facing each other (x1: right edge
     // of the left one, x2: left edge of the right one)
@@ -381,6 +407,11 @@ export component BarWindow inherits Window {
     callback app-clicked(int);
     callback start-clicked();
     callback play-pause();
+    callback media-source();
+    in-out property <bool> media-first: false;
+    // lyrics: the sung part of the line lights up word by word (off: the
+    // whole line shows at once)
+    in property <bool> lyrics-follow: false;
     callback next();
     callback previous();
     callback menu-request(string, int, length, length);
@@ -477,11 +508,16 @@ export component BarWindow inherits Window {
     property <bool> touching: root.settings-open || root.switch-open;
     property <length> touch-gap: root.touching ? 5px : root.gap;
     property <length> left-w: (root.status-visible ? status-row.preferred-width + root.touch-gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
-    property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px);
+    property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px) + (root.u-shown ? root.gap + root.u-w : 0px);
     property <length> shift-t: (root.left-w - root.right-w) / 2;
     property <length> shift: root.shift-t;
-    animate shift { duration: 340ms; easing: spring(0.3); }
+    animate shift { duration: 420ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
     property <length> pill-x-t: (root.width - root.pill-w-t) / 2 + root.shift-t;
+    // The pill's window region covers both where it is drawn now and where
+    // it is going, so a pill still sliding (the islands beside it changed
+    // width) is never cut off on one side.
+    property <length> pill-reg-x: min(root.pill-x-t, pill.x);
+    property <length> pill-reg-w: max(root.pill-x-t + root.pill-w-t, pill.x + pill.width) - root.pill-reg-x;
     property <bool> qs-squash;
     property <bool> qs-gear-go;
     property <length> status-w-t: root.qs-open ? root.qs-w - (root.qs-squash ? 26px : 0px) : root.status-visible ? status-row.preferred-width : 0px;
@@ -511,7 +547,7 @@ export component BarWindow inherits Window {
     out property <[HitRect]> hit-rects: [
         { x: root.mem-x-t, y: root.top, w: root.mem-w-t, h: root.ih, r: root.ih / 2 },
         { x: root.status-x-t, y: root.top, w: root.status-w-t, h: root.status-h-t, r: root.status-r-t },
-        { x: root.pill-x-t - (root.ring-on ? 3px : 0px), y: root.top - (root.ring-on ? 3px : 0px), w: root.pill-w-t + (root.ring-on ? 6px : 0px), h: root.pill-h-t + (root.ring-on ? 6px : 0px), r: root.pill-r-t + (root.ring-on ? 3px : 0px) },
+        { x: root.pill-reg-x - (root.ring-on ? 3px : 0px), y: root.top - (root.ring-on ? 3px : 0px), w: root.pill-reg-w + (root.ring-on ? 6px : 0px), h: root.pill-h-t + (root.ring-on ? 6px : 0px), r: root.pill-r-t + (root.ring-on ? 3px : 0px) },
         { x: root.apps-x-t, y: root.top, w: root.apps-w-t, h: root.ih + (root.bulge-i >= 0 ? root.bulge + 2px : 0px), r: root.ih / 2 },
         { x: root.bump-cx-t - root.tip-w / 2, y: root.top + 47px, w: root.tip-shown ? root.tip-w : 0px, h: 24px, r: 12px },
         { x: root.menu-x-e, y: root.menu-y-e - (root.menu-joined ? 12px : 0px), w: root.menu-open ? root.menu-w : 0px, h: root.menu-h + (root.menu-joined ? 12px : 0px), r: 14px },
@@ -519,6 +555,8 @@ export component BarWindow inherits Window {
         { x: root.mem-card-x-t, y: root.top + root.ih - 2px, w: root.mem-card > 0 && root.mem-shown ? root.mem-card-w : 0px, h: root.mem-card-h-t + 12px + root.jg, r: 20px },
         { x: root.wp-x-t, y: root.top, w: root.wp-shown ? root.wp-w : 0px, h: root.ih, r: root.ih / 2 },
         { x: root.wp-card-x-t, y: root.top + root.ih - 2px, w: root.wp-card > 0 && root.wp-shown ? root.wp-card-w-t : 0px, h: root.wp-card-h-t + 12px + 8px + root.jg, r: 20px },
+        { x: root.u-x-t, y: root.top, w: root.u-shown ? root.u-w : 0px, h: root.ih, r: root.ih / 2 },
+        { x: root.u-card-x-t, y: root.top + root.ih - 2px, w: root.u-card > 0 && root.u-shown ? root.u-card-w : 0px, h: root.u-card-h + 8px + root.jg, r: 20px },
         { x: root.switch-x-t, y: root.switch-y-t - 12px, w: root.switch-open ? root.switch-w : 0px, h: root.switch-h + 12px, r: 24px },
         { x: status.x + status.width - 6px, y: root.top + 7px, w: root.status-visible && pill.x - status.x - status.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
         { x: pill.x + pill.width - 6px, y: root.top + 7px, w: !root.pill-open && !root.start-open && apps.x - pill.x - pill.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
@@ -527,13 +565,19 @@ export component BarWindow inherits Window {
     ];
     // wallpaper pill and its card
     property <bool> wp-shown: root.wp-visible && !root.start-open;
+    property <bool> u-shown: root.usage-visible && !root.start-open;
+    property <length> u-w: max(60px, upill.want-w);
+    property <length> u-x-t: (root.wp-shown ? root.wp-x-t + root.wp-w : root.apps-x-t + root.apps-w-t) + root.gap;
+    property <length> u-card-w: 320px;
+    property <length> u-card-h: root.u-sample ? 372px : 344px;
+    property <length> u-card-x-t: clamp(root.u-x-t + root.u-w / 2 - root.u-card-w / 2, 8px, root.width - root.u-card-w - 8px);
     property <length> wp-w: 66px;
     property <length> wp-x-t: root.apps-x-t + root.apps-w-t + root.gap;
     property <length> wp-card-w-t: root.wp-card == 2 ? 444px : 252px;
     property <length> wp-card-h-t: root.wp-card == 2 ? min(ceil((root.wp-list.length + 1) / 3) * 83px + 60px, 420px) : 172px;
     property <length> wp-card-x-t: clamp(root.wp-card == 2 ? root.wp-x-t + root.wp-w - root.wp-card-w-t + 24px : root.wp-x-t + root.wp-w / 2 - root.wp-card-w-t / 2, 8px, root.width - root.wp-card-w-t - 8px);
     property <float> wp-pinch: root.wp-card == 2 ? 1 : 0;
-    animate wp-pinch { duration: 360ms; easing: ease-in-out-quad; }
+    animate wp-pinch { duration: 450ms; easing: ease-in-out-quad; }
     // memory card under the memory island
     property <length> mem-card-w: 320px;
     // centred under the island, so the join shows a notch on both sides
@@ -542,7 +586,7 @@ export component BarWindow inherits Window {
     property <length> mem-card-h-t: root.mem-card == 2 ? mem-col.preferred-height : root.mem-peek-h;
     // the full card pinches off the island like a drop
     property <float> mem-pinch: root.mem-card == 2 ? 1 : 0;
-    animate mem-pinch { duration: 360ms; easing: ease-in-out-quad; }
+    animate mem-pinch { duration: 450ms; easing: ease-in-out-quad; }
 
     // Outline of the neck between an island (x ax, width aw, top it, height 30)
     // and a panel below it (x px, top py, width pw, height ph). The neck stays
@@ -568,7 +612,7 @@ export component BarWindow inherits Window {
         let s2 = (x1 + x2) / 2 / w * 100%;
         let s3 = x2 / w * 100%;
         let c = root.island-bottom;
-        let f = root.island-bottom.darker(0.45);
+        let f = root.island-bottom.darker(0.25);
         return @linear-gradient(90deg, c 0%, c s1, f s2, c s3, c 100%);
     }
     pure function join-path(ax: float, aw: float, ib: float, px: float, py: float, pw: float, ph: float, pinch: float) -> string {
@@ -581,7 +625,7 @@ export component BarWindow inherits Window {
         let pr = min(20, ph / 2);
         let l0 = max(ax + r, px + pr);
         let r0 = min(ax + aw - r, px + pw - pr);
-        if (aw < 8 || r0 - l0 < 14 || ph < 8 || pinch > 0.97 || py < ib - 3 || py > ib + 24) {
+        if (!root.liquid || aw < 8 || r0 - l0 < 14 || ph < 8 || pinch > 0.97 || py < ib - 3 || py > ib + 24) {
             return "M 0 0 Z";
         }
         let fx = min(4.5, (r0 - l0 - 6) / 2);
@@ -611,6 +655,7 @@ export component BarWindow inherits Window {
         { x: pill.x, w: root.pill-open ? 0px : pill.width, b: pill.y + pill.height },
         { x: apps.x, w: apps.width, b: root.top + root.ih },
         { x: wp.x, w: root.wp-shown ? wp.width : 0px, b: root.top + root.ih },
+        { x: uw.x, w: root.u-shown ? uw.width : 0px, b: root.top + root.ih },
     ];
     // space between an island and a panel that hangs from it
     property <length> jg: 6px;
@@ -748,11 +793,12 @@ export component BarWindow inherits Window {
     // quick settings as before.
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.mem-card == 1 || root.wp-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.mem-card == 1 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.st-card == 0 && status-ta.has-hover && !root.qs-open && !root.menu-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
+            root.u-card = 0;
             root.st-card = 0;
             root.st-card = 1;
         }
@@ -767,11 +813,12 @@ export component BarWindow inherits Window {
     // once the pointer has left both the island and the card.
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.st-card > 0 || root.wp-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.st-card > 0 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.mem-card == 0 && mem-ta.has-hover && !root.menu-open && !root.qs-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
+            root.u-card = 0;
             root.st-card = 0;
             root.mem-card = 1;
         }
@@ -783,11 +830,12 @@ export component BarWindow inherits Window {
     }
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.st-card > 0 || root.mem-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.st-card > 0 || root.mem-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.wp-card == 0 && wp-ta.has-hover && !root.menu-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
+            root.u-card = 0;
             root.st-card = 0;
             root.wp-card = 1;
         }
@@ -796,6 +844,22 @@ export component BarWindow inherits Window {
         interval: 450ms;
         running: root.wp-card > 0 && !wp-ta.has-hover && !wp-card-ta.has-hover;
         triggered => { root.wp-card = 0; }
+    }
+    // plan usage: a peek after a short rest (a click opens it at once)
+    Timer {
+        interval: root.st-card > 0 || root.mem-card == 1 || root.wp-card == 1 ? 30ms : 260ms * root.peek-k;
+        running: root.peek-on-hover && root.u-card == 0 && u-ta.has-hover && !root.menu-open;
+        triggered => {
+            root.mem-card = 0;
+            if (root.wp-card == 1) { root.wp-card = 0; }
+            root.st-card = 0;
+            root.u-card = 1;
+        }
+    }
+    Timer {
+        interval: 450ms;
+        running: root.u-card > 0 && !u-ta.has-hover && !u-card-ta.has-hover;
+        triggered => { root.u-card = 0; }
     }
     // Live previews only once the peek has settled (they cannot animate).
     Timer {
@@ -897,7 +961,7 @@ export component BarWindow inherits Window {
     // Separate at rest. When the pill moves or grows to within a few px of
     // a neighbour, a slim liquid waist joins them (Charles's rule).
     // further apart than this (the pill sliding away), they let go
-    property <float> reach: root.touching ? 9 : 0;
+    property <float> reach: root.touching ? 16 : 0;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
@@ -924,7 +988,7 @@ export component BarWindow inherits Window {
         x: status.x + 26px - ((root.mem-shown ? root.gap : 0px) + 26px) * root.drop2 - self.width;
         opacity: min(1, self.width / 28px);
         clip: true;
-        animate width { duration: root.boot-done ? 340ms : 0ms; easing: spring(0.3); }
+        animate width { duration: root.boot-done ? 420ms : 0ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         mem-row := HorizontalLayout {
             padding-left: 10px;
             padding-right: 11px;
@@ -970,7 +1034,7 @@ export component BarWindow inherits Window {
                         height: parent.height;
                         border-radius: 3px;
                         background: root.accent;
-                        animate width { duration: 400ms; easing: ease-out-quart; }
+                        animate width { duration: 500ms; easing: ease-out-quart; }
                     }
                 }
             }
@@ -1001,12 +1065,12 @@ export component BarWindow inherits Window {
         // Collapse as a shrinking island, not a fading ghost.
         opacity: min(1, self.width / 28px);
         clip: true;
-        animate width { duration: root.boot-done ? 340ms : 0ms; easing: spring(0.3); }
-        animate height { duration: 360ms; easing: spring(0.28); }
-        animate radius { duration: 220ms; easing: ease-out-quart; }
+        animate width { duration: root.boot-done ? 420ms : 0ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate height { duration: 450ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate radius { duration: 280ms; easing: ease-out-quart; }
         Rectangle {
             opacity: root.qs-open ? 1 : 0;
-            animate opacity { duration: 180ms; }
+            animate opacity { duration: 220ms; }
             background: root.panel-bg;
         }
         status-ta := TouchArea {
@@ -1033,8 +1097,8 @@ export component BarWindow inherits Window {
                 states [
                     shown when !root.qs-open: {
                         opacity: 1;
-                        in { animate opacity { delay: 110ms; duration: 130ms; } }
-                        out { animate opacity { duration: 60ms; } }
+                        in { animate opacity { delay: 140ms; duration: 160ms; } }
+                        out { animate opacity { duration: 80ms; } }
                     }
                 ]
             // DND sits in the row's left padding: a layout with an `if` child
@@ -1157,8 +1221,8 @@ export component BarWindow inherits Window {
                 states [
                     shown when root.qs-open: {
                         opacity: 1;
-                        in { animate opacity { delay: 90ms; duration: 160ms; } }
-                        out { animate opacity { duration: 70ms; } }
+                        in { animate opacity { delay: 110ms; duration: 200ms; } }
+                        out { animate opacity { duration: 90ms; } }
                     }
                 ]
                 pal: root.pal;
@@ -1219,8 +1283,8 @@ export component BarWindow inherits Window {
         border-radius: 24px;
         clip: true;
         background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 40%, root.panel-bottom 100%);
-        animate height { duration: 280ms; easing: spring(0.3); }
-        animate opacity { duration: 110ms; }
+        animate height { duration: 350ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 140ms; }
         // the selection: one lit frame that glides after the pointer or the
         // keys, a beat behind, so it reads as following you
         if root.switch-items.length > 0: Rectangle {
@@ -1232,7 +1296,7 @@ export component BarWindow inherits Window {
             background: root.accent.with-alpha(0.16);
             border-width: 2px;
             border-color: root.accent;
-            animate x, y { duration: 260ms; easing: cubic-bezier(0.22, 1.15, 0.36, 1); }
+            animate x, y { duration: 320ms; easing: cubic-bezier(0.22, 1.06, 0.36, 1); }
         }
         for w[k] in root.switch-items: Rectangle {
             visible: k < root.switch-cols * 3;
@@ -1242,14 +1306,14 @@ export component BarWindow inherits Window {
             height: root.sw-card-h;
             border-radius: 14px;
             background: k == root.switch-sel ? transparent : Ink.fg.with-alpha(0.031);
-            animate background { duration: 160ms; }
+            animate background { duration: 200ms; }
             // the live preview is drawn here by the compositor; this is
             // what shows behind it (and for minimised windows)
             Rectangle {
                 x: 6px;
-                y: 6px;
+                y: 30px;
                 width: parent.width - 12px;
-                height: root.sw-thumb - 12px;
+                height: root.sw-thumb - 36px;
                 border-radius: 9px;
                 background: #00000040;
                 if w.has-icon: Image {
@@ -1260,8 +1324,8 @@ export component BarWindow inherits Window {
                 }
             }
             if k < 9: Rectangle {
-                x: 10px;
-                y: 10px;
+                x: 8px;
+                y: 7px;
                 width: 18px;
                 height: 18px;
                 border-radius: 5px;
@@ -1278,8 +1342,8 @@ export component BarWindow inherits Window {
                 }
             }
             if swta.has-hover || k == root.switch-sel: Rectangle {
-                x: parent.width - 30px;
-                y: 10px;
+                x: parent.width - 28px;
+                y: 6px;
                 width: 20px;
                 height: 20px;
                 border-radius: 10px;
@@ -1371,7 +1435,7 @@ export component BarWindow inherits Window {
     // Moving from the date/time island to the memory island (or the
     // wallpaper pill) slides and reshapes the same card instead of stacking
     // a second one; the contents cross-fade.
-    property <int> pk: root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : 0;
+    property <int> pk: root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : (root.u-card == 1 && root.u-shown) ? 4 : 0;
     property <int> pk-last: 1;
     changed pk => {
         if (root.pk > 0) {
@@ -1379,17 +1443,17 @@ export component BarWindow inherits Window {
         }
     }
     peek-bg := Rectangle {
-        x: root.pk-last == 1 ? root.st-card-x-t : root.pk-last == 2 ? root.mem-card-x-t : root.wp-card-x-t;
+        x: root.pk-last == 1 ? root.st-card-x-t : root.pk-last == 2 ? root.mem-card-x-t : root.pk-last == 4 ? root.u-card-x-t : root.wp-card-x-t;
         y: root.top + root.ih + root.jg;
-        width: root.pk-last == 1 ? root.st-card-w : root.pk-last == 2 ? root.mem-card-w : root.wp-card-w-t;
-        height: root.pk == 0 ? 0px : root.pk == 1 ? root.st-card-h : root.pk == 2 ? root.mem-peek-h : root.wp-card-h-t;
+        width: root.pk-last == 1 ? root.st-card-w : root.pk-last == 2 ? root.mem-card-w : root.pk-last == 4 ? root.u-card-w : root.wp-card-w-t;
+        height: root.pk == 0 ? 0px : root.pk == 1 ? root.st-card-h : root.pk == 2 ? root.mem-peek-h : root.pk == 4 ? root.u-card-h : root.wp-card-h-t;
         opacity: root.pk > 0 ? 1 : 0;
         visible: self.opacity > 0.01;
         border-radius: 20px;
         background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 60%, root.panel-bottom 100%);
-        animate x, width { duration: 320ms; easing: cubic-bezier(0.3, 1.25, 0.45, 1); }
-        animate height { duration: 320ms; easing: spring(0.3); }
-        animate opacity { duration: 120ms; }
+        animate x, width { duration: 400ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
+        animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 150ms; }
     }
     for j in root.isl: Path {
         x: 0;
@@ -1424,8 +1488,8 @@ export component BarWindow inherits Window {
         visible: self.opacity > 0.01;
         border-radius: 20px;
         clip: true;
-        animate height { duration: 300ms; easing: spring(0.3); }
-        animate opacity { duration: 110ms; }
+        animate height { duration: 380ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 140ms; }
         st-card-ta := TouchArea { }
         HorizontalLayout {
             x: 14px;
@@ -1446,7 +1510,7 @@ export component BarWindow inherits Window {
                 border-radius: 20px;
                 opacity: b.shown ? 1 : 0.35;
                 background: b.on ? root.tile-on : qbta.has-hover ? Ink.fg.with-alpha(0.141) : Ink.fg.with-alpha(0.078);
-                animate background { duration: 160ms; }
+                animate background { duration: 200ms; }
                 Icon {
                     x: 12px;
                     y: 12px;
@@ -1481,7 +1545,7 @@ export component BarWindow inherits Window {
                     height: parent.height;
                     border-radius: 19px;
                     background: root.tile-light;
-                    animate width { duration: root.st-dragging ? 0ms : 160ms; easing: ease-out; }
+                    animate width { duration: root.st-dragging ? 0ms : 200ms; easing: ease-out; }
                 }
                 Icon {
                     x: 13px;
@@ -1537,8 +1601,8 @@ export component BarWindow inherits Window {
         border-radius: 20px;
         clip: true;
         background: root.mem-card == 2 ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : transparent;
-        animate height { duration: 320ms; easing: spring(0.3); }
-        animate opacity { duration: 120ms; }
+        animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 150ms; }
         mem-card-ta := TouchArea {
             clicked => { root.mem-card = 2; }
         }
@@ -1573,7 +1637,7 @@ export component BarWindow inherits Window {
                 for b in 10: Rectangle {
                     border-radius: 2px;
                     background: (b + 0.5) / 10 <= root.mem-frac ? (root.mem-frac > 0.9 ? #ff7a7a : root.accent) : Ink.fg.with-alpha(0.11);
-                    animate background { duration: 300ms; }
+                    animate background { duration: 380ms; }
                 }
             }
             // In use | Kept ready | Free
@@ -1586,14 +1650,14 @@ export component BarWindow inherits Window {
                     x: 0;
                     width: parent.width * clamp(root.mem-split.in-use, 0, 1);
                     background: root.mem-frac > 0.9 ? #ff7a7a : root.accent;
-                    animate width { duration: 400ms; easing: ease-out-quart; }
+                    animate width { duration: 500ms; easing: ease-out-quart; }
                 }
                 Rectangle {
                     x: parent.width * clamp(root.mem-split.in-use, 0, 1) + 2px;
                     width: max(0px, parent.width * clamp(root.mem-split.ready, 0, 1) - 2px);
                     background: root.accent;
                     opacity: 0.4;
-                    animate x, width { duration: 400ms; easing: ease-out-quart; }
+                    animate x, width { duration: 500ms; easing: ease-out-quart; }
                 }
             }
             if root.mem-card == 2 && root.mem-split.known: HorizontalLayout {
@@ -1669,7 +1733,7 @@ export component BarWindow inherits Window {
                                 border-radius: 2px;
                                 background: root.accent;
                                 opacity: 0.85;
-                                animate width { duration: 400ms; easing: ease-out-quart; }
+                                animate width { duration: 500ms; easing: ease-out-quart; }
                             }
                         }
                     }
@@ -1738,7 +1802,7 @@ export component BarWindow inherits Window {
                         height: parent.height;
                         border-radius: 1.5px;
                         background: root.accent;
-                        animate width { duration: 400ms; easing: ease-out-quart; }
+                        animate width { duration: 500ms; easing: ease-out-quart; }
                     }
                 }
             }
@@ -1807,7 +1871,7 @@ export component BarWindow inherits Window {
         x: apps.x + apps.width - 26px + (root.gap + 26px) * root.drop2;
         opacity: min(1, self.width / 28px);
         clip: true;
-        animate width { duration: root.boot-done ? 340ms : 0ms; easing: spring(0.3); }
+        animate width { duration: root.boot-done ? 420ms : 0ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         Rectangle {
             x: 4px;
             y: 4px;
@@ -1838,6 +1902,58 @@ export component BarWindow inherits Window {
             }
         }
     }
+    // ================= plan usage widget =================
+    uw := Island {
+        c-top: root.island-top;
+        c-bottom: root.island-bottom;
+        y: root.top;
+        height: root.ih;
+        x: (root.wp-shown ? wp.x + wp.width : apps.x + apps.width) + root.gap;
+        width: root.u-shown ? root.u-w * root.grow2 : 0px;
+        visible: root.started && self.width > 1px;
+        opacity: min(1, self.width / 28px);
+        clip: true;
+        animate width { duration: root.boot-done ? 420ms : 0ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        upill := UsagePill {
+            pal: root.pal;
+            session: root.u-session;
+            week: root.u-week;
+            session-left: root.u-session-left;
+        }
+        u-ta := TouchArea {
+            clicked => {
+                root.mem-card = 0;
+                root.wp-card = 0;
+                root.st-card = 0;
+                root.u-card = root.u-card == 1 ? 0 : 1;
+            }
+        }
+    }
+    u-panel := Rectangle {
+        x: root.u-card-x-t;
+        y: root.top + root.ih + root.jg;
+        width: root.u-card-w;
+        height: root.pk == 4 ? root.u-card-h : 0px;
+        opacity: root.pk == 4 ? 1 : 0;
+        visible: self.opacity > 0.01;
+        clip: true;
+        animate opacity { duration: 180ms; }
+        u-card-ta := TouchArea { }
+        UsagePeek {
+            width: root.u-card-w;
+            height: root.u-card-h;
+            pal: root.pal;
+            sample: root.u-sample;
+            session: root.u-session;
+            week: root.u-week;
+            session-left: root.u-session-left;
+            week-reset: root.u-week-reset;
+            model: root.u-model;
+            per-day: root.u-per-day;
+            pace: root.u-pace;
+            days: root.u-days;
+        }
+    }
     wp-panel := Rectangle {
         property <bool> shown: root.wp-card > 0 && root.wp-shown;
         x: root.wp-card-x-t;
@@ -1848,9 +1964,9 @@ export component BarWindow inherits Window {
         border-radius: 20px;
         clip: true;
         background: root.wp-card == 2 ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : transparent;
-        animate x, width { duration: 300ms; easing: spring(0.3); }
-        animate height { duration: 320ms; easing: spring(0.3); }
-        animate opacity { duration: 120ms; }
+        animate x, width { duration: 380ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 150ms; }
         wp-card-ta := TouchArea { }
         // peek: what is on the desktop now
         if root.wp-card == 1: Rectangle {
@@ -1940,12 +2056,12 @@ export component BarWindow inherits Window {
         width: 30px + (root.apps-w-t - 30px) * root.grow1;
         visible: root.started;
         x: pill.x + pill.width - 26px + (root.touch-gap + 26px) * root.drop1;
-        animate width { duration: root.boot-done ? 340ms : 0ms; easing: spring(0.3); }
+        animate width { duration: root.boot-done ? 420ms : 0ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         property <float> bump-c: (root.apps-pad + max(0, root.bulge-i) * root.cell + root.cell / 2) / 1px;
         property <float> bump-b: root.bulge-i >= 0 ? root.bulge / 1px : 0;
         // trails the pointer a little, then settles with a small overshoot
-        animate bump-c { duration: 230ms; easing: spring(0.3); }
-        animate bump-b { duration: 260ms; easing: spring(0.35); }
+        animate bump-c { duration: 290ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate bump-b { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         Path {
             width: parent.width;
             height: parent.height;
@@ -1968,7 +2084,7 @@ export component BarWindow inherits Window {
             s: parent.s;
             x: (parent.width - self.width) / 2;
             y: (root.bulge-i == 0 ? 19px : root.ih / 2) - self.height / 2;
-            animate s, y { duration: 260ms; easing: spring(0.35); }
+            animate s, y { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         }
         TouchArea {
             clicked => {
@@ -2015,7 +2131,7 @@ export component BarWindow inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: (app-cell.d == 0 ? 19px : root.ih / 2) - self.height / 2;
                 image-fit: contain;
-                animate width, height, y { duration: 260ms; easing: spring(0.35); }
+                animate width, height, y { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
             }
         }
         Rectangle {
@@ -2026,15 +2142,15 @@ export component BarWindow inherits Window {
             border-radius: 1.25px;
             background: app.active ? root.accent : root.muted-c;
             opacity: app.windows > 0 && parent.d != 0 ? 0.9 : 0;
-            animate width { duration: 260ms; easing: spring(0.3); }
-            animate opacity { duration: 140ms; }
+            animate width { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+            animate opacity { duration: 180ms; }
         }
         if !app.has-icon: Rectangle {
             width: parent.s - 4px;
             height: parent.s - 4px;
             border-radius: 6px;
             background: root.accent-soft;
-            animate width, height { duration: 260ms; easing: spring(0.35); }
+            animate width, height { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         }
         TouchArea {
             clicked => {
@@ -2074,7 +2190,7 @@ export component BarWindow inherits Window {
         border-radius: 11px;
         background: root.island-bottom;
         opacity: root.tip-shown ? 1 : 0;
-        animate opacity { duration: 140ms; }
+        animate opacity { duration: 180ms; }
         tip-label := Text {
             text: root.tip-text;
             color: root.text-c;
@@ -2097,10 +2213,10 @@ export component BarWindow inherits Window {
         border-radius: 20px;
         clip: true;
         background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%);
-        animate x { duration: 260ms; easing: spring(0.3); }
-        animate width { duration: 280ms; easing: spring(0.3); }
-        animate height { duration: 320ms; easing: spring(0.3); }
-        animate opacity { duration: 120ms; }
+        animate x { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate width { duration: 350ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate opacity { duration: 150ms; }
         wins-ta := TouchArea {
             for w[k] in root.wins: Rectangle {
                 property <int> c-col: mod(k, root.wins-cols);
@@ -2111,7 +2227,7 @@ export component BarWindow inherits Window {
                 height: root.card-title + root.thumb-h;
                 border-radius: 14px;
                 background: card-ta.has-hover ? Ink.fg.with-alpha(0.051) : transparent;
-                animate background { duration: 120ms; }
+                animate background { duration: 150ms; }
                 card-ta := TouchArea {
                     changed has-hover => {
                         if (self.has-hover) {
@@ -2160,8 +2276,8 @@ export component BarWindow inherits Window {
                     border-radius: 11px;
                     opacity: card-ta.has-hover ? 1 : 0;
                     background: close-ta.has-hover ? #e5484d : Ink.fg.with-alpha(0.078);
-                    animate opacity { duration: 100ms; }
-                    animate background { duration: 100ms; }
+                    animate opacity { duration: 120ms; }
+                    animate background { duration: 120ms; }
                     Icon {
                         x: 3px;
                         y: 3px;
@@ -2215,20 +2331,21 @@ export component BarWindow inherits Window {
         y: root.boot-ph == 0 ? -root.ph - 8px : root.top;
         border-radius: root.boot-ph < 3 ? root.ph / 2 : root.pill-r-t;
         clip: true;
-        animate y { duration: 620ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
-        animate width { duration: root.boot-ph <= 3 && !root.started ? 520ms : 340ms; easing: spring(0.3); }
-        animate height { duration: 360ms; easing: spring(0.28); }
-        animate border-radius { duration: 260ms; easing: ease-out-quart; }
+        animate y { duration: 780ms; easing: cubic-bezier(0.3, 1.18, 0.5, 1); }
+        animate width { duration: root.boot-ph <= 3 && !root.started ? 650ms : 420ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate height { duration: 450ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        animate border-radius { duration: 320ms; easing: ease-out-quart; }
 
         // island look when closed
         Rectangle {
             background: @linear-gradient(180deg, root.island-top 0%, root.island-bottom 100%);
         }
         // while music plays: the song's artwork, blurred and darkened, behind
-        // the pill (its colours show through, like a frosted window)
+        // the pill, only while the pointer is on it (at rest the pill has
+        // the same colour as the other islands)
         if root.has-media && root.has-artwork: Rectangle {
-            opacity: root.pill-open || root.start-open ? 0 : root.playing ? 1 : 0.55;
-            animate opacity { duration: 400ms; }
+            opacity: (root.pill-hot || root.peek) && !root.pill-open && !root.start-open ? 1 : 0;
+            animate opacity { duration: 500ms; }
             Image {
                 width: parent.width;
                 height: parent.height;
@@ -2247,8 +2364,24 @@ export component BarWindow inherits Window {
         // panel look when open: tint at the top, near black below, glow from the artwork
         Rectangle {
             opacity: root.pill-open || root.start-open ? 1 : 0;
-            animate opacity { duration: 180ms; }
+            animate opacity { duration: 220ms; }
             background: root.panel-bg;
+            // the song's artwork, blurred, tints the whole open panel
+            if root.has-media && root.has-artwork && !root.start-open: Rectangle {
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.artwork-soft;
+                    image-fit: fill;
+                    image-rendering: smooth;
+                    opacity: Ink.light ? 0.35 : 0.55;
+                }
+                Rectangle {
+                    background: Ink.light
+                        ? @linear-gradient(180deg, #ffffff60 0%, #ffffffc0 100%)
+                        : @linear-gradient(180deg, #00000030 0%, #000000b0 70%, #000000c8 100%);
+                }
+            }
             // a square larger than the panel, so the glow fades out before any
             // edge (a smaller box left a hard dark band down the left side)
             Rectangle {
@@ -2282,8 +2415,8 @@ export component BarWindow inherits Window {
                 states [
                     shown when !root.pill-open && !root.peek && !root.start-open: {
                         opacity: 1;
-                        in { animate opacity { delay: 120ms; duration: 130ms; } }
-                        out { animate opacity { duration: 60ms; } }
+                        in { animate opacity { delay: 150ms; duration: 160ms; } }
+                        out { animate opacity { duration: 80ms; } }
                     }
                 ]
                 pill-idle := HorizontalLayout {
@@ -2427,8 +2560,8 @@ export component BarWindow inherits Window {
                 states [
                     shown when root.peek: {
                         opacity: 1;
-                        in { animate opacity { delay: 70ms; duration: 150ms; } }
-                        out { animate opacity { duration: 60ms; } }
+                        in { animate opacity { delay: 90ms; duration: 190ms; } }
+                        out { animate opacity { duration: 80ms; } }
                     }
                 ]
                 peek-row := HorizontalLayout {
@@ -2507,7 +2640,7 @@ export component BarWindow inherits Window {
                                     width: parent.width * (root.muted ? 0 : root.volume);
                                     border-radius: 2.5px;
                                     background: root.accent;
-                                    animate width { duration: 120ms; easing: ease-out; }
+                                    animate width { duration: 150ms; easing: ease-out; }
                                 }
                             }
                         }
@@ -2560,8 +2693,8 @@ export component BarWindow inherits Window {
                 states [
                     shown when root.pill-open: {
                         opacity: 1;
-                        in { animate opacity { delay: 70ms; duration: 160ms; } }
-                        out { animate opacity { duration: 60ms; } }
+                        in { animate opacity { delay: 90ms; duration: 200ms; } }
+                        out { animate opacity { duration: 80ms; } }
                     }
                 ]
                 pal: root.pal;
@@ -2633,6 +2766,9 @@ export component BarWindow inherits Window {
                 }
                 weather-clicked => { root.weather-clicked(); }
                 play-pause => { root.play-pause(); }
+                media-source => { root.media-source(); }
+                media-first <=> root.media-first;
+                lyrics-follow: root.lyrics-follow;
                 next => { root.next(); }
                 previous => { root.previous(); }
                 start-timer(m) => { root.start-timer(m); }
@@ -2665,8 +2801,8 @@ export component BarWindow inherits Window {
             states [
                 shown when root.start-open: {
                     opacity: 1;
-                    in { animate opacity { delay: 110ms; duration: 170ms; } }
-                    out { animate opacity { duration: 70ms; } }
+                    in { animate opacity { delay: 140ms; duration: 210ms; } }
+                    out { animate opacity { duration: 90ms; } }
                 }
             ]
             pal: root.pal;
@@ -2702,7 +2838,7 @@ export component BarWindow inherits Window {
         Rectangle {
             opacity: root.boot-ph < 3 ? 1 : 0;
             visible: self.opacity > 0.01;
-            animate opacity { duration: 320ms; easing: ease-out; }
+            animate opacity { duration: 400ms; easing: ease-out; }
             background: @linear-gradient(180deg, root.island-top 0%, root.island-bottom 100%);
             Text {
                 text: "Orion";
@@ -2711,7 +2847,7 @@ export component BarWindow inherits Window {
                 font-weight: 800;
                 letter-spacing: 0.6px;
                 opacity: root.boot-ph == 2 ? 1 : 0;
-                animate opacity { duration: 260ms; delay: root.boot-ph == 2 ? 180ms : 0ms; }
+                animate opacity { duration: 320ms; delay: root.boot-ph == 2 ? 220ms : 0ms; }
             }
         }
     }
@@ -2724,7 +2860,7 @@ export component BarWindow inherits Window {
         property <bool> on: (root.timer-active || root.timer-done || root.focus-active) && !root.pill-open && !root.start-open;
         property <float> target: root.timer-done ? 1 : root.timer-active ? 1 - root.timer-frac : 1 - root.focus-frac;
         property <float> f: self.target;
-        animate f { duration: 260ms; easing: linear; }
+        animate f { duration: 320ms; easing: linear; }
         property <bool> late: root.timer-done || (root.timer-active && root.timer-frac > 0.9);
         x: 0;
         y: 0;
@@ -2738,8 +2874,8 @@ export component BarWindow inherits Window {
         fill: transparent;
         opacity: self.on ? (root.timer-done && root.blink ? 0.35 : 1) : 0;
         visible: self.opacity > 0.01;
-        animate opacity { duration: 180ms; }
-        animate stroke { duration: 400ms; }
+        animate opacity { duration: 220ms; }
+        animate stroke { duration: 500ms; }
     }
 
     // ---- the settings window hangs from every island above it ----

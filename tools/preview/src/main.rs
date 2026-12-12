@@ -759,6 +759,24 @@ fn main() {
         snap("alt-tab-closed");
     }
 
+    // v13: the plan usage pill and its peek (sample data)
+    {
+        let days: Vec<UsageDay> = ["L", "M", "M", "J", "V", "S", "D"].iter().enumerate().map(|(i, l)| UsageDay {
+            label: (*l).into(), num: 7 + i as i32, v: [0.45f32, 0.3, 0.62, 0.85, 0.55, 0.0, 0.0][i], future: i > 4, today: i == 4,
+        }).collect();
+        ui.set_u_days(slint::ModelRc::new(slint::VecModel::from(days)));
+        ui.set_usage_visible(true);
+        advance(900);
+        snap("usage-pill");
+        // the peek closes itself 450ms after the pointer leaves, and the
+        // preview has no pointer: catch it just before
+        ui.set_u_card(1);
+        advance(430);
+        snap("usage-peek");
+        ui.set_u_card(0);
+        advance(600);
+    }
+
     // v12: light mode (same wallpaper colour), idle and the open panel
     if only.as_deref().map_or(true, |o| o.starts_with("light")) {
         let keep = [ui.get_island_top(), ui.get_island_bottom(), ui.get_accent(), ui.get_accent_soft(), ui.get_text_c(), ui.get_muted_c(), ui.get_panel_mid(), ui.get_panel_bottom(), ui.get_card_c(), ui.get_tile_on(), ui.get_tile_light(), ui.get_on_tile()];

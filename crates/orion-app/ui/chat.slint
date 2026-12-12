@@ -87,7 +87,7 @@ component SmallButton inherits Rectangle {
     height: 30px;
     border-radius: 15px;
     background: ta.has-hover ? Ink.fg.with-alpha(0.11) : Ink.fg.with-alpha(0.047);
-    animate background { duration: 120ms; }
+    animate background { duration: 150ms; }
     Icon {
         name: root.icon;
         tint: SetTheme.text;
@@ -159,7 +159,7 @@ export component ChatWindow inherits Window {
         border-radius: 24px;
         clip: true;
         background: @linear-gradient(180deg, SetTheme.bottom 0%, SetTheme.mid 22%, SetTheme.panel 100%);
-        animate height { duration: 300ms; easing: root.shown ? ease-out-back : ease-in-quart; }
+        animate height { duration: 380ms; easing: root.shown ? ease-out-back : ease-in-quart; }
 
         FocusScope {
             key-pressed(e) => {
@@ -192,7 +192,7 @@ export component ChatWindow inherits Window {
                         height: 28px;
                         border-radius: 14px;
                         background: SetTheme.accent;
-                        animate x { duration: 260ms; easing: cubic-bezier(0.3, 1.3, 0.5, 1); }
+                        animate x { duration: 320ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
                     }
                     for p[i] in [{ id: "claude", label: "Claude" }, { id: "chatgpt", label: "ChatGPT" }]: Rectangle {
                         x: 3px + i * 95px;
@@ -202,7 +202,7 @@ export component ChatWindow inherits Window {
                             color: root.provider == p.id ? #101014 : SetTheme.text;
                             font-size: 12.5px;
                             font-weight: 700;
-                            animate color { duration: 160ms; }
+                            animate color { duration: 200ms; }
                         }
                         TouchArea {
                             clicked => {
@@ -450,7 +450,7 @@ export component ChatWindow inherits Window {
                         height: 50px;
                         border-radius: 14px;
                         background: cta2.has-hover ? Ink.fg.with-alpha(0.078) : transparent;
-                        animate background { duration: 120ms; }
+                        animate background { duration: 150ms; }
                         Icon { x: 14px; y: 18px; width: 14px; height: 14px; name: "chat"; tint: SetTheme.muted; }
                         Text {
                             x: 40px;
@@ -477,7 +477,7 @@ export component ChatWindow inherits Window {
                         }
                         Rectangle {
                             opacity: cta2.has-hover || dta.has-hover ? 1 : 0;
-                            animate opacity { duration: 120ms; }
+                            animate opacity { duration: 150ms; }
                             x: parent.width - 42px;
                             y: 11px;
                             width: 28px;
@@ -503,7 +503,7 @@ export component ChatWindow inherits Window {
             background: #00000038;
             border-width: 1px;
             border-color: input.has-focus ? SetTheme.accent.with-alpha(0.55) : Ink.fg.with-alpha(0.071);
-            animate border-color { duration: 140ms; }
+            animate border-color { duration: 180ms; }
             opacity: root.has-key ? 1 : 0.4;
             if input.text == "": Text {
                 x: 20px;
@@ -532,7 +532,7 @@ export component ChatWindow inherits Window {
                 height: 36px;
                 border-radius: 18px;
                 background: input.text != "" && !root.busy ? SetTheme.accent : Ink.fg.with-alpha(0.078);
-                animate background { duration: 140ms; }
+                animate background { duration: 180ms; }
                 Path {
                     width: 14px;
                     height: 14px;

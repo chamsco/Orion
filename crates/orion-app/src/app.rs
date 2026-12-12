@@ -81,6 +81,10 @@ struct Bar {
     /// Frosted glass: the strip behind the bar, and what the blur under the
     /// islands was last set to (on, tint).
     strip: Option<glass::Strip>,
+    /// The blur under the islands and panels: its own window, cut to the
+    /// same shapes as the bar (blurring the bar's own window blurred most
+    /// of the screen in v12).
+    pane: Option<glass::Strip>,
     glass_set: Option<(bool, u32)>,
 }
 
@@ -210,6 +214,12 @@ struct App {
     glass_win: (Option<(bool, u32)>, Option<(bool, u32)>),
     /// Last attempt to start the admin helper's task.
     helper_try: Option<Instant>,
+    /// Size factor last applied, and whether the settings / chat window
+    /// got it.
+    size_applied: f32,
+    size_win: (bool, bool),
+    /// Plan usage widget: what was last shown (to touch the UI only on change).
+    usage_key: Option<(bool, bool, i64, i64)>,
     wp_next: Instant,
     wp_result: Arc<Mutex<Option<((u8, u8, u8), String)>>>,
     meter: Meter,
@@ -348,41 +358,96 @@ fn save_todos(t: &[Todo]) {
 
 type Shared = Rc<RefCell<App>>;
 
+/// The same colour, not see-through (windows without the blur behind).
+fn opaque(c: Rgba) -> Rgba {
+    (c.0, c.1, c.2, 255)
+}
+
 fn color(c: Rgba) -> Color {
     Color::from_argb_u8(c.3, c.0, c.1, c.2)
 }
 
-/// Average the picture down to 10x10: scaled up again on screen it reads as
-/// a strong blur (no blur filter needed).
-fn soften(w: u32, h: u32, rgba: &[u8]) -> Image {
-    const N: u32 = 10;
-    let mut out = vec![0u8; (N * N * 4) as usize];
-    if w == 0 || h == 0 || rgba.len() < (w * h * 4) as usize {
-        return rgba_image(N, N, &out);
+/// Bring the app that plays the music forward (its window when one is open,
+/// else start it from its AppUserModelID).
+fn open_media_source(app: &mut App, src: &str) {
+    if src.is_empty() {
+        return;
     }
-    for gy in 0..N {
-        for gx in 0..N {
-            let (x0, x1) = (gx * w / N, ((gx + 1) * w / N).max(gx * w / N + 1));
-            let (y0, y1) = (gy * h / N, ((gy + 1) * h / N).max(gy * h / N + 1));
-            let mut acc = [0u64; 3];
-            let mut n = 0u64;
-            for y in y0..y1.min(h) {
-                for x in x0..x1.min(w) {
-                    let i = ((y * w + x) * 4) as usize;
-                    acc[0] += rgba[i] as u64;
-                    acc[1] += rgba[i + 1] as u64;
-                    acc[2] += rgba[i + 2] as u64;
-                    n += 1;
+    let lower = src.to_lowercase();
+    // `Package_hash!App` -> "app" and "package"; `Spotify.exe` -> "spotify"
+    let mut keys: Vec<String> = Vec::new();
+    if let Some((pkg, id)) = lower.split_once('!') {
+        keys.push(id.trim_end_matches(".exe").to_string());
+        keys.push(pkg.split('_').next().unwrap_or(pkg).rsplit('.').next().unwrap_or(pkg).to_string());
+    } else {
+        keys.push(lower.trim_end_matches(".exe").to_string());
+    }
+    keys.retain(|k| k.len() >= 3);
+    for w in apps::list_windows() {
+        let stem = std::path::Path::new(&w.exe)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !stem.is_empty() && keys.iter().any(|k| *k == stem || k.contains(&stem) || stem.contains(k.as_str())) {
+            for b in &app.bars {
+                b.ui.set_pill_open(false);
+            }
+            apps::activate(w.hwnd);
+            return;
+        }
+    }
+    user::open(&format!("shell:AppsFolder\\{src}"), None);
+}
+
+/// A very soft blur of the artwork with no blur filter: average it down to
+/// 5x5, then spread that smoothly over 40x40 (scaled up again on screen it
+/// reads as frosted colour, with no blocks).
+fn soften(w: u32, h: u32, rgba: &[u8]) -> Image {
+    const N: u32 = 5;
+    const M: u32 = 40;
+    let mut grid = [[0f32; 3]; (N * N) as usize];
+    if w > 0 && h > 0 && rgba.len() >= (w * h * 4) as usize {
+        for gy in 0..N {
+            for gx in 0..N {
+                let (x0, x1) = (gx * w / N, ((gx + 1) * w / N).max(gx * w / N + 1));
+                let (y0, y1) = (gy * h / N, ((gy + 1) * h / N).max(gy * h / N + 1));
+                let mut acc = [0f64; 3];
+                let mut n = 0f64;
+                for y in (y0..y1.min(h)).step_by(2) {
+                    for x in (x0..x1.min(w)).step_by(2) {
+                        let i = ((y * w + x) * 4) as usize;
+                        for c in 0..3 {
+                            acc[c] += rgba[i + c] as f64;
+                        }
+                        n += 1.0;
+                    }
+                }
+                for c in 0..3 {
+                    grid[(gy * N + gx) as usize][c] = (acc[c] / n.max(1.0)) as f32;
                 }
             }
-            let o = ((gy * N + gx) * 4) as usize;
+        }
+    }
+    // smoothstep between cell centres
+    let at = |gx: usize, gy: usize| grid[gy.min(N as usize - 1) * N as usize + gx.min(N as usize - 1)];
+    let mut out = vec![0u8; (M * M * 4) as usize];
+    for y in 0..M {
+        for x in 0..M {
+            let fx = ((x as f32 + 0.5) / M as f32 * N as f32 - 0.5).max(0.0);
+            let fy = ((y as f32 + 0.5) / M as f32 * N as f32 - 0.5).max(0.0);
+            let (ix, iy) = (fx.floor() as usize, fy.floor() as usize);
+            let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+            let (tx, ty) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+            let o = ((y * M + x) * 4) as usize;
             for c in 0..3 {
-                out[o + c] = (acc[c] / n.max(1)) as u8;
+                let top = at(ix, iy)[c] * (1.0 - tx) + at(ix + 1, iy)[c] * tx;
+                let bot = at(ix, iy + 1)[c] * (1.0 - tx) + at(ix + 1, iy + 1)[c] * tx;
+                out[o + c] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
             }
             out[o + 3] = 255;
         }
     }
-    rgba_image(N, N, &out)
+    rgba_image(M, M, &out)
 }
 
 fn rgba_image(w: u32, h: u32, rgba: &[u8]) -> Image {
@@ -564,6 +629,9 @@ pub fn run() {
         theme_built: false,
         glass_win: (None, None),
         helper_try: None,
+        size_applied: 1.0,
+        size_win: (false, false),
+        usage_key: None,
         wp_next: Instant::now(),
         wp_result: Arc::new(Mutex::new(None)),
         meter: audio::spawn(),
@@ -733,6 +801,8 @@ fn apply_theme(ui: &BarWindow, t: &Theme) {
 }
 
 fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
+    ui.set_liquid(cfg.appearance.liquid);
+    ui.set_lyrics_follow(cfg.panel.lyrics_follow);
     ui.set_timer_presets(slint::ModelRc::new(slint::VecModel::from(
         cfg.panel.timer_presets.iter().map(|&m| m as i32).collect::<Vec<_>>(),
     )));
@@ -932,6 +1002,15 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         });
     }
     ui.on_start_clicked(apps::open_start);
+    {
+        let w = weak.clone();
+        ui.on_media_source(move || {
+            with_app(&w, |app| {
+                let src = app.media.snapshot.lock().unwrap().source.clone();
+                open_media_source(app, &src);
+            })
+        });
+    }
     for (which, cmd) in [(0, MediaCommand::PlayPause), (1, MediaCommand::Next), (2, MediaCommand::Previous)] {
         let w = weak.clone();
         let f = move || with_app(&w, |app| app.media.send(cmd));
@@ -1209,6 +1288,7 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         prev_fg: None,
         looking: None,
         strip: None,
+        pane: None,
         glass_set: None,
     }
 }
@@ -1537,8 +1617,9 @@ fn tick_region(shared: &Shared) {
     let app = &mut *app;
     let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
     let now = Instant::now();
-    // the sung part of the lyric line, every frame
-    if let Some((start, end, playing)) = app.lyric_span {
+    // the sung part of the lyric line, every frame (only with Follow along:
+    // otherwise the whole line shows and nothing needs redrawing)
+    if let Some((start, end, playing)) = app.lyric_span.filter(|_| app.cfg.panel.lyrics_follow) {
         let pos = app.media_pos.0 + if playing { now.duration_since(app.media_pos.1).as_millis() as u64 } else { 0 };
         let k = ((pos + 200).saturating_sub(start) as f32 / (end - start) as f32).clamp(0.0, 1.0);
         let k = (k * 200.0).round() / 200.0;
@@ -1570,6 +1651,11 @@ fn tick_region(shared: &Shared) {
             .collect();
         if let (Some(region), Some(h)) = (bar.planner.update(&rects, now), bar.hwnd) {
             overlay::set_region(h, &region, bar.scale);
+            if let Some(p) = bar.pane.as_ref() {
+                // round shapes only: not the thin strips that join islands
+                let shapes: Vec<Hit> = region.iter().filter(|r| r.r >= 6.0).cloned().collect();
+                p.set_shape(&shapes, bar.scale);
+            }
         }
         bar.hits = rects;
         sync_thumbs(bar);
@@ -2042,6 +2128,13 @@ fn tick_texts(shared: &Shared) {
                     }
                 })
                 .collect();
+            // a new notification puts the stack back above the player
+            let fresh = shown.iter().any(|n| !app.notes_shown.iter().any(|o| o.id == n.id));
+            if fresh {
+                for b in &app.bars {
+                    b.ui.set_media_first(false);
+                }
+            }
             app.notes_key = key;
             app.notes_shown = shown;
             for b in &app.bars {
@@ -2710,6 +2803,76 @@ fn tick_lists(app: &mut App) {
     }
 }
 
+/// The plan usage pill: the numbers Claude Code last reported, or made-up
+/// ones marked "Sample data" until it is connected.
+fn tick_usage(app: &mut App) {
+    use chrono::{Datelike, Timelike};
+    use orion_core::usage;
+    let on = app.cfg.widgets.claude_usage;
+    let now = chrono::Local::now();
+    let real = if app.cfg.widgets.sample { None } else { orion_platform::claude_usage::load() };
+    let sample = real.is_none();
+    let minute = now.timestamp() / 60;
+    let at = real.as_ref().map(|r| r.0.at).unwrap_or(0);
+    let key = (on, sample, at, minute);
+    if app.usage_key == Some(key) {
+        return;
+    }
+    app.usage_key = Some(key);
+    let day_label = |d: chrono::NaiveDate| {
+        let w = sysinfo::format_date(d.year(), d.month(), d.day(), "ddd");
+        w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default()
+    };
+    let when = |t: chrono::DateTime<chrono::Local>| format!("{} {}:{:02}", sysinfo::format_date(t.year(), t.month(), t.day(), "ddd"), t.hour(), t.minute());
+    let (session, week, s_left, w_reset, model, per_day, pace, days) = if let Some((u, d)) = real {
+        let v = usage::view(&u, &d, now.timestamp());
+        let today = now.date_naive();
+        let top = v.bars.iter().flatten().fold(1.0f32, |a, b| a.max(*b));
+        let days: Vec<UsageDay> = (0..7)
+            .map(|i| {
+                let date = v.start + chrono::Duration::days(i);
+                let b = v.bars[i as usize];
+                UsageDay { label: day_label(date).into(), num: date.day() as i32, v: b.unwrap_or(0.0) / top, future: b.is_none(), today: date == today }
+            })
+            .collect();
+        (
+            v.session,
+            v.week,
+            v.session_left,
+            v.week_reset.map(when).unwrap_or_default(),
+            u.model,
+            if v.per_day > 0.0 { format!("~{:.0}% a day to reset", v.per_day) } else { String::new() },
+            if v.week > 0.0 { format!("At this pace it ends at about {:.0}%.", v.pace_end.min(100.0)) } else { String::new() },
+            days,
+        )
+    } else {
+        // made-up figures, shown as such
+        let today = now.date_naive();
+        let start = today - chrono::Duration::days(4);
+        let vals = [0.45f32, 0.3, 0.62, 0.85, 0.55];
+        let days: Vec<UsageDay> = (0..7)
+            .map(|i| {
+                let date = start + chrono::Duration::days(i);
+                UsageDay { label: day_label(date).into(), num: date.day() as i32, v: vals.get(i as usize).copied().unwrap_or(0.0), future: i > 4, today: i == 4 }
+            })
+            .collect();
+        let reset = (now + chrono::Duration::days(3)).with_hour(2).and_then(|t| t.with_minute(46)).unwrap_or(now);
+        (34.0, 58.0, "2h 14m".to_string(), when(reset), "Opus".to_string(), "~19% a day to reset".to_string(), "At this pace it ends at about 85%.".to_string(), days)
+    };
+    for b in &app.bars {
+        b.ui.set_usage_visible(on && !app.game);
+        b.ui.set_u_sample(sample);
+        b.ui.set_u_session(session);
+        b.ui.set_u_week(week);
+        b.ui.set_u_session_left(s_left.clone().into());
+        b.ui.set_u_week_reset(w_reset.clone().into());
+        b.ui.set_u_model(model.clone().into());
+        b.ui.set_u_per_day(per_day.clone().into());
+        b.ui.set_u_pace(pace.clone().into());
+        b.ui.set_u_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
+    }
+}
+
 fn helper_status() -> &'static str {
     if helper::connected() {
         "Running. Admin apps work like any other."
@@ -2760,6 +2923,7 @@ fn tick_slow(shared: &Shared) {
 
     reload_config_if_changed(app);
     update_game_mode(app);
+    tick_usage(app);
     tick_update(app);
     if app.cfg.shell.tray_icons != tray::running() {
         if app.cfg.shell.tray_icons {
@@ -3250,8 +3414,10 @@ fn sync_thumbs(bar: &mut Bar) {
             .map(|(k, &h)| {
                 let (c, r) = ((k % cols) as f32, (k / cols) as f32);
                 let x = x0 + pad + c * (cw + gap) + 6.0;
-                let y = y0 + pad + r * (ch + gap) + 6.0;
-                let (w, hh) = (cw - 12.0, th - 12.0);
+                // a strip at the top of each card stays clear for the number
+                // and the close button (the live preview always draws on top)
+                let y = y0 + pad + r * (ch + gap) + 30.0;
+                let (w, hh) = (cw - 12.0, th - 36.0);
                 (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
             })
             .collect();
@@ -3662,11 +3828,24 @@ fn rebuild_theme(app: &mut App) {
     if a.glass {
         // let the frosted blur show through the islands and panels
         let t = &mut app.theme;
+        // see-through and a touch paler, the blur behind doing the work
+        // (Charles: the frosted look was far too dark)
+        let lift = |c: &mut (u8, u8, u8, u8), k: f32| {
+            c.0 = (c.0 as f32 + (255.0 - c.0 as f32) * k) as u8;
+            c.1 = (c.1 as f32 + (255.0 - c.1 as f32) * k) as u8;
+            c.2 = (c.2 as f32 + (255.0 - c.2 as f32) * k) as u8;
+        };
         for c in [&mut t.island_top, &mut t.island_bottom] {
-            c.3 = if app.light { 0xd8 } else { 0xe0 };
+            if !app.light {
+                lift(c, 0.10);
+            }
+            c.3 = if app.light { 0xb0 } else { 0xa4 };
         }
         for c in [&mut t.panel_mid, &mut t.panel_bottom] {
-            c.3 = if app.light { 0xcc } else { 0xd4 };
+            if !app.light {
+                lift(c, 0.08);
+            }
+            c.3 = if app.light { 0xa0 } else { 0x98 };
         }
     }
     for bar in &app.bars {
@@ -3681,14 +3860,22 @@ fn rebuild_theme(app: &mut App) {
 
 /// Size (Small, Normal, Large, Larger): every window is drawn at the
 /// monitor's own scale times the chosen factor, so everything grows together.
+/// Applied only when the setting changes (and once to a newly opened
+/// settings or chat window): re-applying it every second fought Windows'
+/// own scale and made everything jump (v12).
 fn apply_size(app: &mut App) {
     let f = app.cfg.appearance.size_factor();
     let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
-    for bar in &mut app.bars {
-        let want = bar.mon.scale * f;
-        if (bar.ui.window().scale_factor() - want).abs() > 0.001 {
-            bar.ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
-            prepare_bar(bar, reserve, game);
+    if (f - app.size_applied).abs() > 0.001 {
+        app.size_applied = f;
+        app.size_win = (false, false);
+        for bar in &mut app.bars {
+            let want = bar.mon.scale * f;
+            if (bar.ui.window().scale_factor() - want).abs() > 0.001 {
+                bar.ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
+                prepare_bar(bar, reserve, game);
+                bar.planner.reset();
+            }
         }
     }
     let Some(base) = app.bars.first().map(|b| b.mon.scale) else { return };
@@ -3699,11 +3886,21 @@ fn apply_size(app: &mut App) {
             w.set_size(slint::PhysicalSize::new((lw * want).round() as u32, (lh * want).round() as u32));
         }
     };
-    if let Some(ui) = app.settings.as_ref() {
-        fit(ui.window(), 900.0, 664.0);
+    match app.settings.as_ref() {
+        Some(ui) if !app.size_win.0 => {
+            fit(ui.window(), 900.0, 664.0);
+            app.size_win.0 = true;
+        }
+        None => app.size_win.0 = false,
+        _ => {}
     }
-    if let Some(ui) = app.chat.ui.as_ref() {
-        fit(ui.window(), 560.0, 640.0);
+    match app.chat.ui.as_ref() {
+        Some(ui) if !app.size_win.1 => {
+            fit(ui.window(), 560.0, 640.0);
+            app.size_win.1 = true;
+        }
+        None => app.size_win.1 = false,
+        _ => {}
     }
 }
 
@@ -3717,16 +3914,32 @@ fn glass_tint(app: &App, alpha: u8) -> u32 {
 /// windows), and the optional frosted strip behind the whole bar.
 fn apply_glass(app: &mut App) {
     let on = app.cfg.appearance.glass;
-    let want = (on, glass_tint(app, 0x30));
+    let want = (on, glass_tint(app, 0x28));
     let strip_on = app.cfg.appearance.glass_bar && !app.game;
     let strip_tint = glass_tint(app, if app.light { 0x60 } else { 0x50 });
     for bar in &mut app.bars {
         let Some(h) = bar.hwnd else { continue };
+        if bar.glass_set.is_none() {
+            // never blur the bar's own window: Windows blurs all of it,
+            // whatever its shape (v12 bug)
+            glass::set(h, false, 0);
+        }
         if bar.glass_set != Some(want) {
             bar.glass_set = Some(want);
-            glass::set(h, want.0, want.1);
+            if !want.0 {
+                bar.pane = None;
+            }
         }
-        let (x, y, w, _) = bar.rect;
+        let (x, y, w, bh) = bar.rect;
+        if want.0 {
+            match bar.pane.as_mut() {
+                Some(p) => p.update(x, y, w, bh, want.1, Some(h)),
+                None => {
+                    bar.pane = glass::Strip::pane(x, y, w, bh, want.1);
+                    bar.planner.reset();
+                }
+            }
+        }
         let hgt = (RESERVE_H * bar.scale).round() as i32;
         if strip_on {
             match bar.strip.as_mut() {
@@ -3737,11 +3950,13 @@ fn apply_glass(app: &mut App) {
             bar.strip = None;
         }
     }
+    // settings and chat: no blur for now (their see-through corners and
+    // the neck above them would blur as squares)
     let set_win = |w: &slint::Window, last: &mut Option<(bool, u32)>| {
         if let Some(h) = window_hwnd(w) {
-            if *last != Some(want) {
-                *last = Some(want);
-                glass::set(h, want.0, want.1);
+            if last.is_none() {
+                *last = Some((false, 0));
+                glass::set(h, false, 0);
             }
         }
     };

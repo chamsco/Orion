@@ -22,7 +22,7 @@ const PAGE_WORDS: [&str; 14] = [
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
     "ai chat claude chatgpt anthropic openai api key gpt assistant",
     "widgets pills gallery processor cpu clocks crypto coins news",
-    "sound music lyrics synced lrclib now playing media song",
+    "sound music lyrics synced lrclib now playing media song follow along word",
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
 const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
@@ -70,6 +70,20 @@ fn setting_rows() -> &'static [(String, String, usize)] {
         }
         out
     })
+}
+
+fn usage_state(ui: &SettingsWindow) {
+    let on = orion_platform::claude_usage::connected();
+    ui.set_usage_connected(on);
+    let has = orion_platform::claude_usage::load().is_some();
+    ui.set_usage_status(
+        match (on, has) {
+            (true, true) => "Connected. Claude Code reports after each reply; your own status line, if you had one, still shows.",
+            (true, false) => "Connected. The numbers appear after your next message in Claude Code (Pro, Max or Ultra plans).",
+            (false, _) => "Orion becomes Claude Code's status line to read your limits; it runs the one you had, so Claude Code looks the same.",
+        }
+        .into(),
+    );
 }
 
 /// Settings matching what was typed, best first: title start, title, help.
@@ -168,6 +182,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_helper_status(helper_status().into());
     ui.set_auto_update(cfg.shell.auto_update);
     ui.set_lyrics(cfg.panel.lyrics);
+    ui.set_lyrics_follow(cfg.panel.lyrics_follow);
     ui.set_has_anthropic(keys::has("anthropic"));
     ui.set_has_openai(keys::has("openai"));
     let a = &cfg.appearance;
@@ -191,6 +206,10 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_theme_mode(match a.theme.as_str() { "light" => 1, "auto" => 2, _ => 0 });
     ui.set_wp_tint(if !a.wallpaper_colors { 0 } else if a.tint == "rich" { 2 } else { 1 });
     ui.set_glass(a.glass);
+    ui.set_liquid(a.liquid);
+    ui.set_w_usage(cfg.widgets.claude_usage);
+    ui.set_w_sample(cfg.widgets.sample);
+    usage_state(ui);
     ui.set_glass_bar(a.glass_bar as i32);
     let accent = cfg.appearance.accent.to_lowercase();
     ui.set_accent(ACCENTS.iter().position(|a| *a == accent).map(|i| i as i32).unwrap_or(-1));
@@ -224,6 +243,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.admin_helper = ui.get_admin_helper();
     c.shell.auto_update = ui.get_auto_update();
     c.panel.lyrics = ui.get_lyrics();
+    c.panel.lyrics_follow = ui.get_lyrics_follow();
     c.appearance.clock_hours = ["auto", "12", "24"][ui.get_clock_hours().clamp(0, 2) as usize].into();
     c.appearance.clock_seconds = ui.get_clock_seconds();
     c.appearance.spacing = ["tight", "normal", "roomy"][ui.get_spacing().clamp(0, 2) as usize].into();
@@ -244,6 +264,9 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
         c.appearance.tint = if ui.get_wp_tint() == 2 { "rich" } else { "subtle" }.into();
     }
     c.appearance.glass = ui.get_glass();
+    c.appearance.liquid = ui.get_liquid();
+    c.widgets.claude_usage = ui.get_w_usage();
+    c.widgets.sample = ui.get_w_sample();
     c.appearance.glass_bar = ui.get_glass_bar() == 1;
     if let Some(a) = usize::try_from(ui.get_accent()).ok().and_then(|i| ACCENTS.get(i)) {
         c.appearance.accent = a.to_string();
@@ -288,7 +311,7 @@ pub(super) fn open(app: &mut App, page: i32) {
             }
         }
         let w = ME.with(|m| m.borrow().clone());
-        slint::Timer::single_shot(std::time::Duration::from_millis(260), move || {
+        slint::Timer::single_shot(std::time::Duration::from_millis(330), move || {
             with_app(&w, |app| open_now(app, page));
         });
         return;
@@ -487,6 +510,23 @@ fn open_now(app: &mut App, page: i32) {
                 user::open_as_admin(&helper::installed_path().display().to_string(), "--uninstall");
             }
         });
+        let s2 = ui.as_weak();
+        ui.on_usage_connect(move |on| {
+            let Some(s) = s2.upgrade() else { return };
+            let guard = std::env::current_exe().ok().map(|p| p.with_file_name("orion-guard.exe"));
+            let r = if on {
+                match guard {
+                    Some(g) if g.is_file() => orion_platform::claude_usage::connect(&g),
+                    _ => Err("orion-guard.exe is missing next to orion.exe.".into()),
+                }
+            } else {
+                orion_platform::claude_usage::disconnect()
+            };
+            usage_state(&s);
+            if let Err(e) = r {
+                s.set_usage_status(e.into());
+            }
+        });
         ui.on_feedback(|kind, text, info| {
             let kind = ["Bug", "Idea", "Other"][kind.clamp(0, 2) as usize];
             let text = text.trim().to_string();
@@ -563,10 +603,10 @@ pub(super) fn theme(ui: &SettingsWindow, app: &App) {
     let t = &app.theme;
     ui.global::<Ink>().set_light(app.light);
     let g = ui.global::<SetTheme>();
-    g.set_top(color(t.island_top));
-    g.set_bottom(color(t.island_bottom));
-    g.set_mid(color(t.panel_mid));
-    g.set_panel(color(t.panel_bottom));
+    g.set_top(color(opaque(t.island_top)));
+    g.set_bottom(color(opaque(t.island_bottom)));
+    g.set_mid(color(opaque(t.panel_mid)));
+    g.set_panel(color(opaque(t.panel_bottom)));
     g.set_card(color(t.card));
     g.set_accent(color(t.accent));
     g.set_text(color(t.text));
