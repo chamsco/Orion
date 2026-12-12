@@ -178,7 +178,9 @@ export component BarWindow inherits Window {
     in property <string> lyric-b;
     in property <string> lyric-c;
     // closed pill: the sung line slides up like Spotify's
-    property <length> idle-w: 46px + 10px
+    // nothing playing, no timer, no focus: the plain pill, empty (Charles)
+    property <bool> plain: !root.has-media && !root.focus-active && !root.timer-active && !root.timer-done;
+    property <length> idle-w: root.plain ? 0px : 46px + 10px
         + (root.show-lyric ? root.lyr-box : root.focus-active || !root.has-media ? m-title.preferred-width : min(210px, m-title.preferred-width))
         + (root.focus-active && !root.timer-active ? 10px + m-until.preferred-width : 0px)
         + (root.timer-active ? 10px + 18px + m-timer.preferred-width : 0px)
@@ -347,36 +349,35 @@ export component BarWindow inherits Window {
     // edge of the left one, x2: left edge of the right one)
     // Only when they come within `reach` px (the pill growing or sliding
     // into its neighbour); the closer, the thicker, always slim.
-    pure function bridge(x1: float, x2: float, cy: float, reach: float, pres: float, soft: float) -> string {
-        // Charles's values from the join playground (2026-12-12): snap 26px,
-        // neck 54% of the island height close up and 14% far, flare 12px,
-        // softness 64%. `pres` grows the neck in (0..1); `soft` widens it
-        // for the faint soft edge drawn behind.
+    pure function bridge(x1: float, x2: float, cy: float, reach: float, pres: float, soft: float, side: int) -> string {
+        // One island's half of a liquid join (side 1: the island on the
+        // left, growing right; -1: the one on the right, growing left).
+        // While `pres` grows 0 -> 1 each island pushes out a drop that
+        // stretches across the gap; at 1 the two drops meet in the middle
+        // and read as one neck. Sizes are Charles's (playground, thinned to
+        // Oriel's water join): about 15% of the island height at the 10px
+        // gap. `soft` widens only the waist, for the feathered edge.
         let gap = x2 - x1;
         if (!root.liquid || gap >= reach || reach <= 0 || pres <= 0.001) {
             return "M 0 0 Z";
         }
         let c = 1 - max(0, gap) / reach;
-        // thinned to Oriel's water join (Charles, 2026-12-12): about 15% of
-        // the island height at the normal 10px gap, 25% when nearly touching
-        let w = (0.09 + 0.16 * c * c) * pres;
-        if (w <= 0.01) {
-            return "M 0 0 Z";
-        }
         let ih = root.ih / 1px;
-        let h = ih / 2 * w + soft;
-        let top = cy - ih / 2 - soft * 0.4;
-        let bot = cy + ih / 2 + soft * 0.4;
-        let r = 12 * (0.4 + 0.6 * c) * pres + 1 + soft;
-        let m = (x1 + x2) / 2;
-        let a = gap * 0.1;
-        let b = max(gap * 0.2, 1) + 0.3 * (gap / 2 + r);
-        return "M " + (x1 - r) + " " + top
-            + " C " + (x1 + a) + " " + top + " " + (m - b) + " " + (cy - h) + " " + m + " " + (cy - h)
-            + " C " + (m + b) + " " + (cy - h) + " " + (x2 - a) + " " + top + " " + (x2 + r) + " " + top
-            + " L " + (x2 + r) + " " + bot
-            + " C " + (x2 - a) + " " + bot + " " + (m + b) + " " + (cy + h) + " " + m + " " + (cy + h)
-            + " C " + (m - b) + " " + (cy + h) + " " + (x1 + a) + " " + bot + " " + (x1 - r) + " " + bot + " Z";
+        let hf = ih / 2 * (0.09 + 0.16 * c * c);
+        // a drop is a little fuller while it reaches out, then settles
+        let h = hf * (0.55 + 0.45 * pres) + soft;
+        let top = cy - ih / 2;
+        let bot = cy + ih / 2;
+        let r = (4 + 8 * c) * (0.5 + 0.5 * pres) + 1;
+        // the drop's tip: from the island's edge to just past the middle
+        let len = gap / 2 * pres + (pres > 0.98 ? hf : 0);
+        let e = side > 0 ? x1 : x2;
+        let tip = e + side * len;
+        let b = 0.3 * (len + r);
+        return "M " + (e - side * r) + " " + top
+            + " C " + (e + side * len * 0.2) + " " + top + " " + (tip - side * b) + " " + (cy - h) + " " + tip + " " + (cy - h)
+            + " A " + h + " " + h + " 0 0 " + (side > 0 ? 1 : 0) + " " + tip + " " + (cy + h)
+            + " C " + (tip - side * b) + " " + (cy + h) + " " + (e + side * len * 0.2) + " " + bot + " " + (e - side * r) + " " + bot + " Z";
     }
     // a liquid neck between two shapes facing each other (x1: right edge
     // of the left one, x2: left edge of the right one)
@@ -518,7 +519,9 @@ export component BarWindow inherits Window {
     property <length> touch-gap: root.gap;
     property <length> left-w: (root.status-visible ? status-row.preferred-width + root.touch-gap : 0px) + (root.mem-visible ? mem-row.preferred-width + root.gap : 0px);
     property <length> right-w: root.touch-gap + root.apps-w-t + (root.wp-shown ? root.gap + root.wp-w : 0px) + (root.u-shown ? root.gap + root.u-w : 0px);
-    property <length> shift-t: (root.left-w - root.right-w) / 2;
+    // Charles: the main pill sits dead centre on the screen, whatever is
+    // either side of it (it used to centre the whole row)
+    property <length> shift-t: 0px;
     property <length> shift: root.shift-t;
     animate shift { duration: 420ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
     property <length> pill-x-t: (root.width - root.pill-w-t) / 2 + root.shift-t;
@@ -974,10 +977,21 @@ export component BarWindow inherits Window {
     // the necks grow in over 800ms when Settings or Alt+Tab opens, and let go
     property <float> join-k: root.touching ? 1 : 0;
     animate join-k { duration: 800ms; easing: cubic-bezier(0.25, 1, 0.4, 1); }
-    // soft edge: a slightly wider neck, faint, behind the real one
+    // the drops, three layers each: two faint wider ones under the real
+    // one feather its edge (Slint cannot blur a shape)
     for n in [
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 1.4, op: 0.18 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 1.4, op: 0.18 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 1.4, op: 0.18 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 1.4, op: 0.18 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 0.7, op: 0.4 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 0.7, op: 0.4 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 0.7, op: 0.4 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 0.7, op: 0.4 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: 1, soft: 0, op: 1 },
+        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, side: -1, soft: 0, op: 1 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: 1, soft: 0, op: 1 },
+        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, side: -1, soft: 0, op: 1 },
     ]: Path {
         x: 0;
         y: 0;
@@ -986,22 +1000,8 @@ export component BarWindow inherits Window {
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
         visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
-        opacity: 0.4;
-        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, 1.1);
-        fill: root.bridge-brush(n.a, n.b);
-    }
-    for n in [
-        { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px },
-        { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px },
-    ]: Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.height / 1px;
-        visible: root.boot-done && n.on && !root.pill-open && !root.start-open && root.join-k > 0.001;
-        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, 0);
+        opacity: n.op;
+        commands: root.bridge(n.a, n.b, (root.top + root.ih / 2) / 1px, root.reach, root.join-k, n.soft, n.side);
         fill: root.bridge-brush(n.a, n.b);
     }
 
@@ -2448,6 +2448,7 @@ export component BarWindow inherits Window {
                     }
                 ]
                 pill-idle := HorizontalLayout {
+                    visible: !root.plain;
                     x: 0;
                     padding-left: 6px;
                     padding-right: 14px;
@@ -2899,9 +2900,11 @@ export component BarWindow inherits Window {
         // the stroke sits just inside the pill's own edge, so the ring IS the
         // pill's outline (centred on the edge, half of it hung outside, over
         // the frosted glass's margin, and read as a gap)
-        commands: root.ring-path((pill.x + 1.25px) / 1px, (pill.y + 1.25px) / 1px, (pill.width - 2.5px) / 1px, (pill.height - 2.5px) / 1px, (pill.border-radius - 1.25px) / 1px, self.f);
+        commands: root.ring-path((pill.x + 0.9px) / 1px, (pill.y + 0.9px) / 1px, (pill.width - 1.8px) / 1px, (pill.height - 1.8px) / 1px, (pill.border-radius - 0.9px) / 1px, self.f);
         stroke: self.late ? #ff4d4f : root.timer-active ? root.orange : root.accent;
-        stroke-width: 2.5px;
+        // 2.8px centred 0.9px inside the edge: it covers the pill's soft
+        // (anti-aliased) rim, so no dark edge shows outside the ring
+        stroke-width: 2.8px;
         fill: transparent;
         opacity: self.on ? (root.timer-done && root.blink ? 0.35 : 1) : 0;
         visible: self.opacity > 0.01;

@@ -1,5 +1,19 @@
 //! Wallpaper colour. Pure maths on RGBA bytes so it is testable anywhere.
 
+/// The plain average colour of RGBA pixels.
+pub fn average(rgba: &[u8]) -> (u8, u8, u8) {
+    let mut acc = [0u64; 3];
+    let mut n = 0u64;
+    for p in rgba.chunks_exact(4) {
+        acc[0] += p[0] as u64;
+        acc[1] += p[1] as u64;
+        acc[2] += p[2] as u64;
+        n += 1;
+    }
+    let n = n.max(1);
+    ((acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8)
+}
+
 /// The wallpaper's main colour: the hue that covers the most area among
 /// coloured pixels (not the single most saturated spot), averaged over its
 /// neighbourhood. A mostly grey image returns a grey, which the theme turns

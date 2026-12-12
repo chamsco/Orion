@@ -205,12 +205,12 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_size(match a.size.as_str() { "small" => 0, "large" => 2, "larger" => 3, _ => 1 });
     ui.set_theme_mode(match a.theme.as_str() { "light" => 1, "auto" => 2, _ => 0 });
     ui.set_wp_tint(if !a.wallpaper_colors { 0 } else if a.tint == "rich" { 2 } else { 1 });
-    ui.set_glass(a.glass);
+    ui.set_glass(a.frosted);
     ui.set_liquid(a.liquid);
     ui.set_w_usage(cfg.widgets.claude_usage);
     ui.set_w_sample(cfg.widgets.sample);
     usage_state(ui);
-    ui.set_glass_bar(a.glass_bar as i32);
+    ui.set_glass_bar(if a.island_color == "main" { 0 } else { 1 });
     let accent = cfg.appearance.accent.to_lowercase();
     ui.set_accent(ACCENTS.iter().position(|a| *a == accent).map(|i| i as i32).unwrap_or(-1));
     ui.set_tiles(cfg.panel.layout == "tiles");
@@ -263,11 +263,11 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     if ui.get_wp_tint() != 0 {
         c.appearance.tint = if ui.get_wp_tint() == 2 { "rich" } else { "subtle" }.into();
     }
-    c.appearance.glass = ui.get_glass();
+    c.appearance.frosted = ui.get_glass();
     c.appearance.liquid = ui.get_liquid();
     c.widgets.claude_usage = ui.get_w_usage();
     c.widgets.sample = ui.get_w_sample();
-    c.appearance.glass_bar = ui.get_glass_bar() == 1;
+    c.appearance.island_color = if ui.get_glass_bar() == 0 { "main".into() } else { "behind".into() };
     if let Some(a) = usize::try_from(ui.get_accent()).ok().and_then(|i| ACCENTS.get(i)) {
         c.appearance.accent = a.to_string();
     }

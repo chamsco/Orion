@@ -36,14 +36,24 @@ fn key_of(p: &PathBuf) -> String {
 /// Main colour of the current wallpaper plus a cheap change key, so callers
 /// only rebuild the theme when it changes. Solid-colour desktops use that
 /// colour.
-pub fn main_color() -> Option<((u8, u8, u8), String)> {
+///
+/// `behind`: the average colour of the strip at the top middle of the
+/// picture, where the islands sit, instead of the main colour.
+pub fn main_color(behind: bool) -> Option<((u8, u8, u8), String)> {
     let candidates: Vec<PathBuf> = path().into_iter().chain(transcoded()).collect();
     for p in &candidates {
         if let Some(img) = decode(p) {
-            let small = img.thumbnail(128, 128).to_rgba8();
-            let c = palette::main_color(small.as_raw(), small.width(), small.height());
-            tracing::info!("wallpaper {} -> main colour {:?}", p.display(), c);
-            return Some((c, key_of(p)));
+            let c = if behind {
+                let (w, h) = (img.width(), img.height());
+                let (sw, sh) = ((w * 6 / 10).max(1), (h * 6 / 100).max(1));
+                let strip = img.crop_imm((w - sw) / 2, 0, sw, sh).thumbnail(96, 16).to_rgba8();
+                palette::average(strip.as_raw())
+            } else {
+                let small = img.thumbnail(128, 128).to_rgba8();
+                palette::main_color(small.as_raw(), small.width(), small.height())
+            };
+            tracing::info!("wallpaper {} -> colour {:?} (behind: {behind})", p.display(), c);
+            return Some((c, format!("{}|{behind}", key_of(p))));
         }
         tracing::debug!("cannot decode wallpaper {}", p.display());
     }

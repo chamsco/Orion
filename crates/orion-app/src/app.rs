@@ -3018,7 +3018,8 @@ fn apply_new_config(app: &mut App, new: Config) {
     // settings (clock, spacing, ...) just update the bars.
     let recolour = new.appearance.wallpaper_colors != app.cfg.appearance.wallpaper_colors || new.appearance.accent != app.cfg.appearance.accent;
     let retint = new.appearance.theme != app.cfg.appearance.theme || new.appearance.tint != app.cfg.appearance.tint
-        || new.appearance.glass != app.cfg.appearance.glass;
+        || new.appearance.frosted != app.cfg.appearance.frosted;
+    let recolour = recolour || new.appearance.island_color != app.cfg.appearance.island_color;
     let new_walls = new.appearance.wallpapers != app.cfg.appearance.wallpapers;
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
@@ -3825,7 +3826,7 @@ fn rebuild_theme(app: &mut App) {
         _ => false,
     };
     app.theme = Theme::build(r, g, b, app.light, a.tint == "rich");
-    if a.glass {
+    if false {
         // let the frosted blur show through the islands and panels
         let t = &mut app.theme;
         // see-through and a touch paler, the blur behind doing the work
@@ -3913,10 +3914,12 @@ fn glass_tint(app: &App, alpha: u8) -> u32 {
 /// Frosted glass under the islands and panels (and the settings and chat
 /// windows), and the optional frosted strip behind the whole bar.
 fn apply_glass(app: &mut App) {
-    let on = app.cfg.appearance.glass;
+    // The islands stay solid: blurring under them meant a window the size
+    // of the bar's overlay, and twice it blurred most of the screen.
+    let on = false;
     let want = (on, glass_tint(app, 0x28));
-    let strip_on = app.cfg.appearance.glass_bar && !app.game;
-    let strip_tint = glass_tint(app, if app.light { 0x60 } else { 0x50 });
+    let strip_on = app.cfg.appearance.frosted && !app.game;
+    let strip_tint = glass_tint(app, if app.light { 0x40 } else { 0x30 });
     for bar in &mut app.bars {
         let Some(h) = bar.hwnd else { continue };
         if bar.glass_set.is_none() {
@@ -3989,8 +3992,9 @@ fn update_wallpaper(app: &mut App) {
     if Instant::now() >= app.wp_next {
         app.wp_next = Instant::now() + WALLPAPER_EVERY;
         let out = app.wp_result.clone();
+        let behind = app.cfg.appearance.island_color != "main";
         std::thread::spawn(move || {
-            if let Some(r) = wallpaper::main_color() {
+            if let Some(r) = wallpaper::main_color(behind) {
                 *out.lock().unwrap() = Some(r);
             }
         });

@@ -152,6 +152,13 @@ pub struct AppearanceConfig {
     pub glass: bool,
     /// A frosted strip from edge to edge behind the islands.
     pub glass_bar: bool,
+    /// Frosted glass (v0.0.16 on): one setting, the frosted strip behind
+    /// the bar. The islands stay solid. Off by default. (`glass` and
+    /// `glass_bar` are old and no longer read.)
+    pub frosted: bool,
+    /// Island colour: "main" (a dark shade of the wallpaper's main colour)
+    /// or "behind" (the colour right behind the islands, darkened).
+    pub island_color: String,
     /// Liquid joins: peeks and cards stay joined to their island by a
     /// liquid neck, and islands that touch flow into each other.
     pub liquid: bool,
@@ -335,6 +342,8 @@ impl Default for AppearanceConfig {
             tint: "subtle".into(),
             glass: true,
             glass_bar: false,
+            frosted: false,
+            island_color: "behind".into(),
             liquid: true,
         }
     }

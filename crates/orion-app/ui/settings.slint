@@ -379,7 +379,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> theme-mode;
     // 0 off (accent only), 1 subtle, 2 rich
     in-out property <int> wp-tint: 1;
-    in-out property <bool> glass: true;
+    in-out property <bool> glass: false;
     in-out property <bool> liquid: true;
     // Widgets
     in-out property <bool> w-usage: true;
@@ -387,7 +387,7 @@ export component SettingsWindow inherits Window {
     in property <bool> usage-connected;
     in property <string> usage-status;
     callback usage-connect(bool);
-    // 0 nothing, 1 frosted glass
+    // island colour: 0 the wallpaper's main colour, 1 the colour behind them
     in-out property <int> glass-bar;
     // 0 automatic, 1 12 hours, 2 24 hours
     in-out property <int> clock-hours;
@@ -500,7 +500,7 @@ export component SettingsWindow inherits Window {
         }
     }
     Timer {
-        interval: 280ms;
+        interval: 440ms;
         running: !root.shown;
         triggered => { root.closed(); }
     }
@@ -537,7 +537,10 @@ export component SettingsWindow inherits Window {
         border-radius: 24px;
         clip: true;
         background: @linear-gradient(180deg, SetTheme.bottom 0%, SetTheme.mid 22%, SetTheme.panel 100%);
-        animate height { duration: 380ms; easing: root.shown ? ease-out-back : ease-in-quart; }
+        // opens and closes like the other cards: a calm grow out of the
+        // pill, and the same fold back into it (the window only hides once
+        // the fold has finished)
+        animate height { duration: root.shown ? 470ms : 420ms; easing: root.shown ? cubic-bezier(0.25, 1.06, 0.4, 1) : cubic-bezier(0.55, 0, 0.35, 1); }
 
     // sidebar
     Rectangle {
@@ -1010,7 +1013,7 @@ export component SettingsWindow inherits Window {
                     Line { }
                     Row {
                         title: "Frosted glass";
-                        help: "Blur what is behind the islands and panels, like Start.";
+                        help: "A frosted strip across the top of the screen, behind the islands.";
                         Toggle {
                             on <=> root.glass;
                             toggled => { root.changed(); }
@@ -1018,12 +1021,12 @@ export component SettingsWindow inherits Window {
                     }
                     Line { }
                     Row {
-                        title: "Behind the bar";
-                        help: "A frosted strip across the top of the screen, under the islands.";
+                        title: "Island colour";
+                        help: "From the wallpaper: its main colour, or the colour right behind the islands, darkened.";
                         control-w: 240px;
                         Seg {
                             width: 240px;
-                            options: ["Nothing", "Frosted glass"];
+                            options: ["Main colour", "Behind them"];
                             selected <=> root.glass-bar;
                             picked => { root.changed(); }
                         }
