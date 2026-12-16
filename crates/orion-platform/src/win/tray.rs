@@ -334,6 +334,34 @@ pub enum Click {
 
 /// Click an icon as Explorer would: the app gets its callback message.
 /// `x`, `y`: where on screen (the app puts its menu there).
+/// Shift + right-click: end the program that owns this tray icon. Never
+/// Orion itself or Windows' own shell programs. True if it was ended.
+pub fn quit(icon: &TrayIcon) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HWND};
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(HWND(icon.owner as *mut core::ffi::c_void), Some(&mut pid));
+    }
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    let exe = super::game::exe_path_of_pid(pid).unwrap_or_default().to_lowercase();
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or("");
+    if name.is_empty() || ["explorer.exe", "orion.exe", "orion-guard.exe", "orion-helper.exe", "svchost.exe", "csrss.exe", "winlogon.exe", "dwm.exe", "sihost.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe"].contains(&name) {
+        tracing::info!("not ending {name}: a Windows or Orion program");
+        return false;
+    }
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
+        let ok = TerminateProcess(h, 1).is_ok();
+        let _ = CloseHandle(h);
+        tracing::info!("ended {name} from its tray icon: {ok}");
+        ok
+    }
+}
+
 pub fn click(icon: &TrayIcon, kind: Click, x: i32, y: i32) {
     let owner = HWND(icon.owner as *mut _);
     unsafe {

@@ -50,6 +50,11 @@ pub fn first_name() -> String {
 
 /// Open a file, folder, program or URI (e.g. "ms-settings:dateandtime")
 /// the way Explorer would.
+pub fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 }
+}
+
 /// Press keys together (Win+K, Win+P…): down in order, up in reverse.
 pub fn chord(vks: &[u16]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY};

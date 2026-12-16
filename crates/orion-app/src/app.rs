@@ -307,6 +307,7 @@ struct App {
     dismissed: HashSet<u32>,
     cal_offset: i32,
     cal_key: (i32, u32, u32, i32),
+    cal_sunday: bool,
     picture: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>>,
     picture_shown: bool,
 }
@@ -713,6 +714,7 @@ pub fn run() {
         dismissed: HashSet::new(),
         cal_offset: 0,
         cal_key: (0, 0, 0, i32::MIN),
+        cal_sunday: false,
         picture,
         picture_shown: false,
     }));
@@ -830,6 +832,7 @@ fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
     ui.set_gap(match cfg.appearance.spacing.as_str() { "tight" => 6.0, "roomy" => 16.0, _ => 10.0 });
     ui.set_peek_k(match cfg.appearance.peek_speed.as_str() { "quick" => 0.55, "relaxed" => 1.7, _ => 1.0 });
     ui.set_boot_anim(cfg.appearance.startup_animation);
+    ui.set_magnify(cfg.appearance.magnify);
 }
 
 /// Run `f` with the app state, unless it is busy (re-entrant UI callback).
@@ -1297,7 +1300,13 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
                         "double" => tray::Click::Double,
                         _ => tray::Click::Left,
                     };
-                    tray::click(icon, k, sx, sy);
+                    // Shift + right-click ends the program
+                    let shift = orion_platform::win::user::shift_down();
+                    if shift && matches!(k, tray::Click::Right) {
+                        tray::quit(icon);
+                    } else {
+                        tray::click(icon, k, sx, sy);
+                    }
                 }
             });
         });
@@ -2834,7 +2843,8 @@ fn tick_lists(app: &mut App) {
     let key = (today.year(), today.month(), today.day(), app.cal_offset);
     let minute = chrono::Local::now().naive_local().and_utc().timestamp() / 60;
     let cal_rev = app.calendar.lock().unwrap().rev.wrapping_add(app.my_rev << 32);
-    let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev;
+    let sunday = app.cfg.calendar.sunday_first;
+    let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev || sunday != app.cal_sunday;
     let mut events = if need { app.calendar.lock().unwrap().events.clone() } else { Vec::new() };
     if need {
         events.extend(app.my_events.iter().map(|e| ical::Event::single(&format!("local-{}", e.id), &e.title, e.start, e.end, e.all_day)));
@@ -2844,14 +2854,15 @@ fn tick_lists(app: &mut App) {
         set_agenda(app, &events);
         heads_up(app, &events);
     }
-    if key != app.cal_key || cal_rev != app.cal_rev {
+    if key != app.cal_key || cal_rev != app.cal_rev || sunday != app.cal_sunday {
+        app.cal_sunday = sunday;
         app.cal_rev = cal_rev;
-        let first_weekday_init = app.cal_key.3 == i32::MIN;
         app.cal_key = key;
         let months = today.year() * 12 + today.month0() as i32 + app.cal_offset;
         let (y, m) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
         if let Some(first) = chrono::NaiveDate::from_ymd_opt(y, m, 1) {
-            let lead = first.weekday().num_days_from_monday() as i64;
+            let from_start = |d: chrono::NaiveDate| if sunday { d.weekday().num_days_from_sunday() } else { d.weekday().num_days_from_monday() } as i64;
+            let lead = from_start(first);
             let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) };
             let len = next.map(|n| (n - first).num_days()).unwrap_or(30);
             let cells = ((lead + len + 6) / 7) * 7;
@@ -2869,13 +2880,14 @@ fn tick_lists(app: &mut App) {
             }
             let weekdays: Vec<SharedString> = (0..7)
                 .map(|i| {
-                    // 2024-01-01 was a Monday
-                    let w = sysinfo::format_date(2024, 1, 1 + i, "ddd");
+                    // 2024-01-01 was a Monday, 2023-12-31 a Sunday
+                    let d = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap() + chrono::Duration::days(i as i64 - if sunday { 1 } else { 0 });
+                    let w = sysinfo::format_date(d.year(), d.month(), d.day(), "ddd");
                     w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default().into()
                 })
                 .collect();
             // this week, for the calendar tile
-            let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+            let monday = today - chrono::Duration::days(from_start(today));
             let week_busy = event_days(&events, monday, monday + chrono::Duration::days(7));
             let week: Vec<CalDay> = (0..7)
                 .map(|i| {
@@ -2899,7 +2911,7 @@ fn tick_lists(app: &mut App) {
                 b.ui.set_today_text(today_text.clone().into());
                 b.ui.set_cal_title(title.clone().into());
                 b.ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
-                if first_weekday_init || b.ui.get_cal_weekdays().row_count() == 0 {
+                {
                     b.ui.set_cal_weekdays(slint::ModelRc::new(slint::VecModel::from(weekdays.clone())));
                 }
             }
@@ -3253,6 +3265,11 @@ fn refresh_apps(app: &mut App) {
             let name = pretty_name(&o.exe, &o.title);
             entries.push((Entry { exe: o.exe.clone(), hwnds: windows_of(&o.exe), pinned: false, target: None }, name, None));
         }
+    }
+    // launchers and the like that the user keeps off the bar
+    if !app.cfg.apps.hidden.is_empty() {
+        let hidden = &app.cfg.apps.hidden;
+        entries.retain(|(e, _, _)| !hidden.iter().any(|h| h.eq_ignore_ascii_case(&file_name_lower(&e.exe))));
     }
     // Only the most recently used apps fit: remember who is in front, keep
     // the top `max_shown`, in their usual order.

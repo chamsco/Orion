@@ -57,11 +57,13 @@ pub struct CalendarConfig {
     pub links: Vec<String>,
     /// Minutes before an event that the pill says it is coming; 0 = never.
     pub heads_up: u32,
+    /// Weeks start on Sunday (default Monday).
+    pub sunday_first: bool,
 }
 
 impl Default for CalendarConfig {
     fn default() -> Self {
-        Self { links: Vec::new(), heads_up: 30 }
+        Self { links: Vec::new(), heads_up: 30, sunday_first: false }
     }
 }
 
@@ -107,6 +109,9 @@ pub struct AppsConfig {
     /// At most this many apps on the island: the most recently used ones
     /// (0: all of them).
     pub max_shown: u32,
+    /// Executable file names (lowercase) that never show on the island, such
+    /// as launchers that live in their own window.
+    pub hidden: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -143,6 +148,8 @@ pub struct AppearanceConfig {
     pub startup_animation: bool,
     /// How soon a peek opens under the pointer: "quick", "normal", "relaxed".
     pub peek_speed: String,
+    /// App icons grow under the pointer and the island dips below them.
+    pub magnify: bool,
     /// How big everything is drawn: "small", "normal", "large", "larger".
     pub size: String,
     /// "dark", "light", or "auto" (as Windows shows its apps).
@@ -309,7 +316,7 @@ impl Default for ShellConfig {
 }
 impl Default for AppsConfig {
     fn default() -> Self {
-        Self { pinned: Vec::new(), from_taskbar: true, max_shown: 10 }
+        Self { pinned: Vec::new(), from_taskbar: true, max_shown: 10, hidden: vec!["raycast.exe".into()] }
     }
 }
 impl Default for GameModeConfig {
@@ -339,6 +346,7 @@ impl Default for AppearanceConfig {
             spacing: "normal".into(),
             startup_animation: true,
             peek_speed: "normal".into(),
+            magnify: true,
             size: "normal".into(),
             theme: "dark".into(),
             tint: "subtle".into(),

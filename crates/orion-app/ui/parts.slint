@@ -332,6 +332,10 @@ export component Wave inherits Rectangle {
     // 20 steps a second is plenty for five 2 px bars, and far cheaper than
     // redrawing the whole bar every frame while music plays
     property <duration> clock;
+    // the level glides instead of jumping between steps, and each bar eases
+    // to its next height, so the wave reads as one smooth motion
+    property <float> lv: root.level;
+    animate lv { duration: 180ms; easing: ease-out; }
     Timer {
         interval: 50ms;
         running: root.live;
@@ -339,7 +343,7 @@ export component Wave inherits Rectangle {
     }
     for k in 5: Rectangle {
         property <float> still: k == 2 ? 1.0 : (k == 1 || k == 3) ? 0.62 : 0.3;
-        property <float> amp: 0.45 + min(1, root.level * 2.2) * 0.55;
+        property <float> amp: 0.45 + min(1, root.lv * 2.2) * 0.55;
         property <float> phase: root.live ? (sin(root.clock / 520ms * 360deg + k * 77deg) + 1) / 2 * amp : still * 0.75;
         x: k * 3.6px;
         width: 2px;
@@ -347,6 +351,7 @@ export component Wave inherits Rectangle {
         y: (parent.height - self.height) / 2;
         border-radius: 1px;
         background: root.tint;
+        animate height { duration: 70ms; easing: linear; }
     }
 }
 

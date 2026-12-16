@@ -434,7 +434,11 @@ export component BarWindow inherits Window {
     out property <length> pill-width: root.pill-w-t;
     out property <length> pill-bottom: root.top + root.ph;
     // which icon the bulge sits under: the hovered one, or the one whose windows are shown
-    property <int> bulge-i: root.apps-hover-i >= 0 ? root.apps-hover-i : root.wins-open ? root.peek-app + 1 : -1;
+    // Appearance → "Magnify app icons": off keeps every icon still and the
+    // island flat; only an open window peek still attaches to its icon
+    in property <bool> magnify: true;
+    property <int> bulge-i: root.magnify ? (root.apps-hover-i >= 0 ? root.apps-hover-i : root.wins-open ? root.peek-app + 1 : -1) : (root.wins-open ? root.peek-app + 1 : -1);
+    property <int> mag-i: root.magnify ? root.bulge-i : -1;
 
     in property <int> launching-i: -1;
     callback app-clicked(int);
@@ -2119,7 +2123,7 @@ export component BarWindow inherits Window {
 
     // App cells sit outside the island path so magnified icons can drop into the bulge.
     start-cell := Rectangle {
-        property <length> s: root.bulge-i == 0 || root.start-open ? 21px : root.bulge-i == 1 ? 18px : 16px;
+        property <length> s: root.mag-i == 0 || root.start-open ? 21px : root.mag-i == 1 ? 18px : 16px;
         x: apps.x + root.apps-pad;
         opacity: clamp((root.grow1 - 0.55) / 0.45, 0, 1);
         y: root.top;
@@ -2128,7 +2132,7 @@ export component BarWindow inherits Window {
         WinLogo {
             s: parent.s;
             x: (parent.width - self.width) / 2;
-            y: (root.bulge-i == 0 ? 19px : root.ih / 2) - self.height / 2;
+            y: (root.mag-i == 0 ? 19px : root.ih / 2) - self.height / 2;
             animate s, y { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         }
         TouchArea {
@@ -2156,7 +2160,7 @@ export component BarWindow inherits Window {
     }
 
     for app[i] in root.apps: app-cell := Rectangle {
-        property <int> d: root.bulge-i < 0 ? 99 : abs(root.bulge-i - (i + 1));
+        property <int> d: root.mag-i < 0 ? 99 : abs(root.mag-i - (i + 1));
         property <length> s: self.d == 0 ? 27px : self.d == 1 ? 22px : 20px;
         x: apps.x + root.apps-pad + (i + 1) * root.cell;
         opacity: clamp((root.grow1 - 0.55 - i * 0.02) / 0.45, 0, 1);
