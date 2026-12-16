@@ -70,7 +70,7 @@ pub fn spawn() -> QsHandle {
     QsHandle { state, tx }
 }
 
-fn endpoint(flow: EDataFlow) -> Option<IAudioEndpointVolume> {
+pub(super) fn endpoint(flow: EDataFlow) -> Option<IAudioEndpointVolume> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let dev = en.GetDefaultAudioEndpoint(flow, eConsole).ok()?;

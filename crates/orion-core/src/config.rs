@@ -92,6 +92,8 @@ pub struct ShellConfig {
     pub peek_on_hover: bool,
     /// Orion hosts the apps' tray icons (Background in the home panel).
     pub tray_icons: bool,
+    /// Orion takes the volume keys so the Windows volume pop-up stays away.
+    pub hide_volume_osd: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -302,7 +304,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true }
     }
 }
 impl Default for AppsConfig {

@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, keys, lyrics, perf, procmem, tray, update};
+use orion_platform::win::{calendar, keys, lyrics, mediakeys, perf, procmem, tray, update};
 use orion_platform::win::{game, glass, helper, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -3010,6 +3010,8 @@ fn tick_slow(shared: &Shared) {
         }
     }
     tray::keep_first();
+    // the volume keys are ours only while not in a game
+    mediakeys::set_enabled(app.cfg.shell.hide_volume_osd && !app.game);
     update_winkey(app);
     let want_light = match app.cfg.appearance.theme.as_str() {
         "light" => true,

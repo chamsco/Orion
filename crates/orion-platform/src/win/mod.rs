@@ -10,6 +10,7 @@ pub mod helper;
 pub mod keys;
 pub mod launcher;
 pub mod media;
+pub mod mediakeys;
 pub mod monitors;
 pub mod notify;
 pub mod overlay;

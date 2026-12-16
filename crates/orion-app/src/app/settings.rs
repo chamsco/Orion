@@ -22,7 +22,7 @@ const PAGE_WORDS: [&str; 14] = [
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
     "ai chat claude chatgpt anthropic openai api key gpt assistant",
     "widgets pills gallery processor cpu clocks crypto coins news",
-    "sound music lyrics synced lrclib now playing media song follow along word",
+    "sound music volume pop-up osd keys hide lyrics synced lrclib now playing media song follow along word",
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
 const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
@@ -195,6 +195,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_alert_secs(ALERT_SECS.iter().position(|&x| x == cfg.panel.alert_seconds).unwrap_or(1) as i32);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
     ui.set_tray_icons(cfg.shell.tray_icons);
+    ui.set_hide_volume_osd(cfg.shell.hide_volume_osd);
     ui.set_show_memory(cfg.appearance.show_memory);
     ui.set_dnd(cfg.panel.do_not_disturb);
     ui.set_show_wallpaper(cfg.appearance.show_wallpaper);
@@ -253,6 +254,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.panel.alert_seconds = ALERT_SECS[ui.get_alert_secs().clamp(0, 3) as usize];
     c.shell.peek_on_hover = ui.get_peek_on_hover();
     c.shell.tray_icons = ui.get_tray_icons();
+    c.shell.hide_volume_osd = ui.get_hide_volume_osd();
     c.appearance.show_memory = ui.get_show_memory();
     c.panel.do_not_disturb = ui.get_dnd();
     c.appearance.show_wallpaper = ui.get_show_wallpaper();

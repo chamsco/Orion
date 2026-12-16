@@ -403,6 +403,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> alert-secs: 1;
     callback stash-clear();
     // Sound and music
+    in-out property <bool> hide-volume-osd;
     in-out property <bool> lyrics;
     in-out property <bool> lyrics-follow;
     // AI chat
@@ -1620,6 +1621,15 @@ export component SettingsWindow inherits Window {
             if root.page == 12: VerticalLayout {
                 spacing: 18px;
                 Group {
+                    Row {
+                        title: "Hide Windows' volume pop-up";
+                        help: "Orion takes the volume keys and shows the level in the pill instead. Off if another program needs those keys.";
+                        Toggle {
+                            on <=> root.hide-volume-osd;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
                     Row {
                         title: "Synced lyrics";
                         help: "Under the music in the home panel, from LRCLIB. Only the song's title, artist and length are sent.";
