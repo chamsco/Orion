@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, keys, lyrics, procmem, tray, update};
+use orion_platform::win::{calendar, keys, lyrics, perf, procmem, tray, update};
 use orion_platform::win::{game, glass, helper, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -1562,6 +1562,14 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
     }
     let Some(hw) = bar.hwnd else { return };
     overlay::enforce(hw, x, y, w, h);
+    // The pill is centred in the UI's own width. If that ever differs from
+    // the monitor width (rounding, or a DPI change the UI missed) the pill
+    // sits off-centre, so make the two agree and say so in the log.
+    let sz = bar.ui.window().size();
+    if (sz.width as i32, sz.height as i32) != (w, h) {
+        tracing::info!("bar window size {}x{} differs from monitor {}x{}; resizing the UI to match", sz.width, sz.height, w, h);
+        bar.ui.window().set_size(slint::PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
+    }
     if reserve_top {
         if bar.appbar.is_none() {
             bar.appbar = AppBar::new();
@@ -2948,6 +2956,9 @@ fn tick_update(app: &mut App) {
 }
 
 fn tick_slow(shared: &Shared) {
+    // proof of life for the guard, and the cost log (before anything can bail out)
+    orion_platform::state::beat();
+    perf::tick();
     // Window-procedure events first (no borrow needed).
     let explorer_restarted = shell::take(&shell::TASKBAR_CREATED);
     if shell::take(&shell::DISPLAY_CHANGED) {

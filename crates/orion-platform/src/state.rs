@@ -44,6 +44,34 @@ pub fn clear_marker() {
     let _ = std::fs::remove_file(marker_path());
 }
 
+fn beat_path() -> PathBuf {
+    data_dir().join("state").join("heartbeat")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Orion calls this about once a second from its UI thread. A frozen UI
+/// stops it, which is how the guard knows Orion hangs (not only crashes).
+pub fn beat() {
+    let p = beat_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, now_ms().to_string());
+}
+
+/// Milliseconds since the last beat; None if there is none yet.
+pub fn beat_age_ms() -> Option<u64> {
+    let t: u64 = std::fs::read_to_string(beat_path()).ok()?.trim().parse().ok()?;
+    Some(now_ms().saturating_sub(t))
+}
+
+pub fn clear_beat() {
+    let _ = std::fs::remove_file(beat_path());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +87,11 @@ mod tests {
         assert_eq!(read_marker(), Some(m));
         clear_marker();
         assert_eq!(read_marker(), None);
+        assert_eq!(beat_age_ms(), None);
+        beat();
+        assert!(beat_age_ms().unwrap() < 5_000);
+        clear_beat();
+        assert_eq!(beat_age_ms(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

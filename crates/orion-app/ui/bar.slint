@@ -610,8 +610,8 @@ export component BarWindow inherits Window {
     property <length> u-card-x-t: clamp(root.u-x-t + root.u-w / 2 - root.u-card-w / 2, 8px, root.width - root.u-card-w - 8px);
     property <length> wp-w: 66px;
     property <length> wp-x-t: root.apps-x-t + root.apps-w-t + root.gap;
-    property <length> wp-card-w-t: root.wp-card == 2 ? 444px : 252px;
-    property <length> wp-card-h-t: root.wp-card == 2 ? min(ceil((root.wp-list.length + 1) / 3) * 83px + 60px, 420px) : 172px;
+    property <length> wp-card-w-t: root.wp-card == 2 ? 444px : 216px;
+    property <length> wp-card-h-t: root.wp-card == 2 ? min(ceil((root.wp-list.length + 1) / 3) * 83px + 60px, 420px) : 166px;
     property <length> wp-card-x-t: clamp(root.wp-card == 2 ? root.wp-x-t + root.wp-w - root.wp-card-w-t + 24px : root.wp-x-t + root.wp-w / 2 - root.wp-card-w-t / 2, 8px, root.width - root.wp-card-w-t - 8px);
     property <float> wp-pinch: root.wp-card == 2 ? 1 : 0;
     animate wp-pinch { duration: 450ms; easing: ease-in-out-quad; }
@@ -830,13 +830,14 @@ export component BarWindow inherits Window {
     // quick settings as before.
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.mem-card == 1 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.wins-open || root.mem-card == 1 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.st-card == 0 && status-ta.has-hover && !root.qs-open && !root.menu-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
             root.u-card = 0;
             root.st-card = 0;
+            root.hide-wins();
             root.st-card = 1;
         }
     }
@@ -850,13 +851,14 @@ export component BarWindow inherits Window {
     // once the pointer has left both the island and the card.
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.st-card > 0 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.wins-open || root.st-card > 0 || root.wp-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.mem-card == 0 && mem-ta.has-hover && !root.menu-open && !root.qs-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
             root.u-card = 0;
             root.st-card = 0;
+            root.hide-wins();
             root.mem-card = 1;
         }
     }
@@ -867,13 +869,14 @@ export component BarWindow inherits Window {
     }
     Timer {
         // straight away when another peek is open: the card moves over
-        interval: root.st-card > 0 || root.mem-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.wins-open || root.st-card > 0 || root.mem-card == 1 || root.u-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.wp-card == 0 && wp-ta.has-hover && !root.menu-open;
         triggered => {
             if (root.mem-card == 1) { root.mem-card = 0; }
             if (root.wp-card == 1) { root.wp-card = 0; }
             root.u-card = 0;
             root.st-card = 0;
+            root.hide-wins();
             root.wp-card = 1;
         }
     }
@@ -884,12 +887,13 @@ export component BarWindow inherits Window {
     }
     // plan usage: a peek after a short rest (a click opens it at once)
     Timer {
-        interval: root.st-card > 0 || root.mem-card == 1 || root.wp-card == 1 ? 30ms : 260ms * root.peek-k;
+        interval: root.wins-open || root.st-card > 0 || root.mem-card == 1 || root.wp-card == 1 ? 30ms : 260ms * root.peek-k;
         running: root.peek-on-hover && root.u-card == 0 && u-ta.has-hover && !root.menu-open;
         triggered => {
             root.mem-card = 0;
             if (root.wp-card == 1) { root.wp-card = 0; }
             root.st-card = 0;
+            root.hide-wins();
             root.u-card = 1;
         }
     }
@@ -907,6 +911,11 @@ export component BarWindow inherits Window {
 
     public function show-wins(i: int) {
         root.wins-ready = root.wins-open && root.peek-app == i;
+        // one peek at a time: the shared card moves over to the windows
+        root.mem-card = 0;
+        root.u-card = 0;
+        root.st-card = 0;
+        if (root.wp-card == 1) { root.wp-card = 0; }
         root.peek-app = i;
         root.wins-open = true;
         root.wins-request(i);
@@ -1486,7 +1495,7 @@ export component BarWindow inherits Window {
     // Moving from the date/time island to the memory island (or the
     // wallpaper pill) slides and reshapes the same card instead of stacking
     // a second one; the contents cross-fade.
-    property <int> pk: root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : (root.u-card == 1 && root.u-shown) ? 4 : 0;
+    property <int> pk: (root.wins-open && root.wins-n > 0) ? 5 : root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : (root.u-card == 1 && root.u-shown) ? 4 : 0;
     property <int> pk-last: 1;
     changed pk => {
         if (root.pk > 0) {
@@ -1494,15 +1503,16 @@ export component BarWindow inherits Window {
         }
     }
     peek-bg := Rectangle {
-        x: root.pk-last == 1 ? root.st-card-x-t : root.pk-last == 2 ? root.mem-card-x-t : root.pk-last == 4 ? root.u-card-x-t : root.wp-card-x-t;
-        y: root.top + root.ih + root.jg;
-        width: root.pk-last == 1 ? root.st-card-w : root.pk-last == 2 ? root.mem-card-w : root.pk-last == 4 ? root.u-card-w : root.wp-card-w-t;
-        height: root.pk == 0 ? 0px : root.pk == 1 ? root.st-card-h : root.pk == 2 ? root.mem-peek-h : root.pk == 4 ? root.u-card-h : root.wp-card-h-t;
+        x: root.pk-last == 5 ? root.wins-x-t : root.pk-last == 1 ? root.st-card-x-t : root.pk-last == 2 ? root.mem-card-x-t : root.pk-last == 4 ? root.u-card-x-t : root.wp-card-x-t;
+        y: root.pk-last == 5 ? root.wins-y-t : root.top + root.ih + root.jg;
+        width: root.pk-last == 5 ? root.wins-w-t : root.pk-last == 1 ? root.st-card-w : root.pk-last == 2 ? root.mem-card-w : root.pk-last == 4 ? root.u-card-w : root.wp-card-w-t;
+        height: root.pk == 0 ? 0px : root.pk == 5 ? root.wins-h-t : root.pk == 1 ? root.st-card-h : root.pk == 2 ? root.mem-peek-h : root.pk == 4 ? root.u-card-h : root.wp-card-h-t;
         opacity: root.pk > 0 ? 1 : 0;
         visible: self.opacity > 0.01;
         border-radius: 20px;
         background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 60%, root.panel-bottom 100%);
         animate x, width { duration: 400ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
+        animate y { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate opacity { duration: 150ms; }
     }
@@ -1883,21 +1893,7 @@ export component BarWindow inherits Window {
         }
     }
 
-    // The join: the apps island and the window peek are one piece. Across the
-    // stretch where they overlap, the island's sides run straight down into the
-    // panel; where a side ends inside the other shape it curves out into it.
-    for j in root.isl: Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.height / 1px;
-        commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, wins-panel.x / 1px, wins-panel.y / 1px, wins-panel.width / 1px, wins-panel.height / 1px, 0);
-        fill: root.join-brush(j.b / 1px, wins-panel.y / 1px);
-        opacity: wins-panel.opacity;
-        visible: wins-panel.shown;
-    }
+    // (the window peek is drawn and joined by the shared peek card, pk 5)
 
     // ================= wallpaper pill =================
     for j in root.isl: Path {
@@ -2024,7 +2020,7 @@ export component BarWindow inherits Window {
             x: 14px;
             y: 14px;
             width: parent.width - 28px;
-            height: 118px;
+            height: 110px;
             border-radius: 14px;
             clip: true;
             background: Ink.fg.with-alpha(0.063);
@@ -2037,7 +2033,7 @@ export component BarWindow inherits Window {
         }
         if root.wp-card == 1: Text {
             x: 16px;
-            y: 140px;
+            y: 134px;
             width: parent.width - 32px;
             text: root.wp-name;
             color: root.text-c;
@@ -2263,9 +2259,11 @@ export component BarWindow inherits Window {
         opacity: self.shown ? 1 : 0;
         border-radius: 20px;
         clip: true;
-        background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%);
-        animate x { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
-        animate width { duration: 350ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
+        // the card behind is the shared peek card, so it can morph into the
+        // wallpaper or memory peek; this layer only holds the windows
+        background: transparent;
+        animate x, width { duration: 400ms; easing: cubic-bezier(0.25, 1.08, 0.4, 1); }
+        animate y { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate opacity { duration: 150ms; }
         wins-ta := TouchArea {

@@ -10,3 +10,4 @@ pub mod layout;
 pub mod pill;
 pub mod theme;
 pub mod usage;
+pub mod version;
