@@ -2981,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "orion"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "chrono",
  "orion-core",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "orion-core"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "chrono",
  "serde",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "orion-guard"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "orion-platform",
  "tracing",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "orion-helper"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "orion-platform",
  "tracing",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "orion-platform"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "chrono",
  "image",
@@ -3036,6 +3036,7 @@ dependencies = [
  "tracing",
  "ureq",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

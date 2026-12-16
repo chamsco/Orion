@@ -14,14 +14,14 @@ import "fonts/Figtree-ExtraBold.ttf";
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
 import { MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
-import { QuickSettings } from "qs.slint";
+import { QuickSettings, VolBar, OutButton, OutDev } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem, SetTheme, SetFlash, FindHit } from "settings.slint";
 import { UsagePill, UsagePeek, UsageDay } from "usage.slint";
 import { ChatWindow, ChatTurn, ChatSummary } from "chat.slint";
 export { MemApp, MemSplit, WpItem, SwitchItem } from "parts.slint";
-export { HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, UsageDay, WxNow, WxHour, WxDay }
+export { OutDev, HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, UsageDay, WxNow, WxHour, WxDay }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -457,6 +457,14 @@ export component BarWindow inherits Window {
     callback weather-clicked();
     callback qs-action(string);
     callback qs-set-volume(float);
+    callback qs-pick-output(int);
+    in property <[OutDev]> outs;
+    in-out property <bool> qs-out: false;
+    changed qs-open => {
+        if (!root.qs-open) {
+            root.qs-out = false;
+        }
+    }
     callback start-opened();
     callback start-closed();
     callback start-search(string);
@@ -847,6 +855,12 @@ export component BarWindow inherits Window {
         triggered => { root.st-card = 0; }
     }
     property <bool> st-dragging: false;
+    // The pointer is on something inside the memory / wallpaper card that has
+    // its own touch area (which takes the hover from the card's own)
+    property <bool> mem-inner;
+    property <bool> wp-inner;
+    // any hover card or menu is open: the bar rises above Settings and the chat
+    out property <bool> cards-open: root.st-shown || root.mem-card > 0 || root.wp-card > 0 || root.u-card > 0 || root.wins-open || root.menu-open || root.qs-open;
     // Memory card: a peek after a short rest, the full card on click; closes
     // once the pointer has left both the island and the card.
     Timer {
@@ -864,7 +878,7 @@ export component BarWindow inherits Window {
     }
     Timer {
         interval: 450ms;
-        running: root.mem-card > 0 && !mem-ta.has-hover && !mem-card-ta.has-hover;
+        running: root.mem-card > 0 && !mem-ta.has-hover && !mem-card-ta.has-hover && !root.mem-inner;
         triggered => { root.mem-card = 0; }
     }
     Timer {
@@ -882,7 +896,7 @@ export component BarWindow inherits Window {
     }
     Timer {
         interval: 450ms;
-        running: root.wp-card > 0 && !wp-ta.has-hover && !wp-card-ta.has-hover;
+        running: root.wp-card > 0 && !wp-ta.has-hover && !wp-card-ta.has-hover && !root.wp-inner;
         triggered => { root.wp-card = 0; }
     }
     // plan usage: a peek after a short rest (a click opens it at once)
@@ -1302,6 +1316,9 @@ export component BarWindow inherits Window {
                 muted: root.muted;
                 mic-present: root.mic-present;
                 mic-muted: root.mic-muted;
+                out-view: root.qs-out;
+                outs: root.outs;
+                pick-output(i) => { root.qs-pick-output(i); }
                 action(a) => {
                     if (a == "settings") {
                         // squeeze, spring back, then open settings
@@ -1595,58 +1612,22 @@ export component BarWindow inherits Window {
             y: 64px;
             width: parent.width - 28px;
             height: 38px;
-            vol := Rectangle {
+            VolBar {
                 width: parent.width - 46px;
-                border-radius: 19px;
-                background: root.pal.card;
-                clip: true;
-                Rectangle {
-                    x: 0;
-                    width: max(38px, parent.width * clamp(root.st-vol, 0, 1));
-                    height: parent.height;
-                    border-radius: 19px;
-                    background: root.tile-light;
-                    animate width { duration: root.st-dragging ? 0ms : 200ms; easing: ease-out; }
+                pal: root.pal;
+                level: root.muted ? 0 : root.st-vol;
+                muted: root.muted;
+                mute => { root.qs-action("mute"); }
+                set(v) => {
+                    root.st-dragging = true;
+                    root.qs-set-volume(v);
                 }
-                Icon {
-                    x: 13px;
-                    y: (parent.height - 16px) / 2;
-                    name: root.muted ? "volume-off" : "volume";
-                    tint: root.on-tile;
-                    stroke-w: 1.6px;
-                }
-                vta := TouchArea {
-                    mouse-cursor: pointer;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                            if (self.mouse-x < 38px) {
-                                root.qs-action("mute");
-                            } else {
-                                root.st-dragging = true;
-                                root.qs-set-volume(clamp(self.mouse-x / self.width, 0, 1));
-                            }
-                        }
-                        if (e.kind == PointerEventKind.up) {
-                            root.st-dragging = false;
-                        }
-                    }
-                    moved => {
-                        if (self.pressed && self.pressed-x >= 38px) {
-                            root.qs-set-volume(clamp(self.mouse-x / self.width, 0, 1));
-                        }
-                    }
-                }
+                released => { root.st-dragging = false; }
             }
-            Text {
-                x: parent.width - 40px;
-                width: 40px;
-                height: parent.height;
-                text: round(root.st-vol * 100);
-                color: root.muted-c;
-                font-size: 13px;
-                font-weight: 700;
-                vertical-alignment: center;
-                horizontal-alignment: right;
+            OutButton {
+                x: parent.width - 38px;
+                pal: root.pal;
+                clicked => { root.qs-action("outputs"); }
             }
         }
     }
@@ -1872,6 +1853,7 @@ export component BarWindow inherits Window {
                 pal: root.pal;
                 tray: root.tray;
                 tray-click(i, k, x, y) => { root.tray-click(i, k, x, y); }
+                hover(h) => { root.mem-inner = h; }
             }
             if root.mem-card == 2: Rectangle {
                 height: 32px;
@@ -1884,6 +1866,7 @@ export component BarWindow inherits Window {
                     font-weight: 700;
                 }
                 tm-ta := TouchArea {
+                    changed has-hover => { root.mem-inner = self.has-hover; }
                     clicked => {
                         root.mem-card = 0;
                         root.menu-action("taskmgr");
@@ -2078,7 +2061,10 @@ export component BarWindow inherits Window {
                     Rectangle {
                         background: wta.has-hover ? Ink.fg.with-alpha(0.11) : transparent;
                     }
-                    wta := TouchArea { clicked => { root.wp-pick(i); } }
+                    wta := TouchArea {
+                        changed has-hover => { root.wp-inner = self.has-hover; }
+                        clicked => { root.wp-pick(i); }
+                    }
                 }
                 // your own picture
                 Rectangle {
@@ -2090,7 +2076,10 @@ export component BarWindow inherits Window {
                     background: ata.has-hover ? Ink.fg.with-alpha(0.11) : Ink.fg.with-alpha(0.051);
                     Icon { y: parent.height / 2 - 20px; name: "plus"; tint: root.text-c; }
                     Text { y: parent.height / 2 + 2px; text: "Your own…"; color: root.muted-c; font-size: 11.5px; font-weight: 650; }
-                    ata := TouchArea { clicked => { root.wp-add(); } }
+                    ata := TouchArea {
+                        changed has-hover => { root.wp-inner = self.has-hover; }
+                        clicked => { root.wp-add(); }
+                    }
                 }
             }
         }

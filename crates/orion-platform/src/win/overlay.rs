@@ -49,6 +49,14 @@ pub fn float_on_top(h: RawHwnd) {
     super::apps::activate(h);
 }
 
+/// Move to the top of the topmost windows (above Settings and the chat),
+/// without taking focus.
+pub fn raise(h: RawHwnd) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
 pub fn is_topmost(h: RawHwnd) -> bool {
     unsafe { GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }

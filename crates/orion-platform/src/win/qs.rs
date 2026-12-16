@@ -4,10 +4,11 @@
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use windows::core::PCWSTR;
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Networking::Connectivity::NetworkInformation;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{eCapture, eConsole, eRender, EDataFlow, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
@@ -26,10 +27,23 @@ pub struct QsState {
     pub online: bool,
     pub bt_present: bool,
     pub bt_on: bool,
+    /// Sound outputs, filled once the output panel asked for them.
+    pub outputs: Vec<OutDev>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OutDev {
+    pub id: String,
+    pub name: String,
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub enum QsCommand {
+    /// List the sound outputs again (the output panel opened).
+    RefreshOutputs,
+    /// Make this output (by its id) the default.
+    SetOutput(usize),
     SetVolume(f32),
     ToggleMute,
     ToggleMic,
@@ -61,6 +75,71 @@ fn endpoint(flow: EDataFlow) -> Option<IAudioEndpointVolume> {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
         let dev = en.GetDefaultAudioEndpoint(flow, eConsole).ok()?;
         dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+    }
+}
+
+/// The active sound outputs, the default one marked.
+fn list_outputs() -> Vec<OutDev> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::System::Com::STGM_READ;
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
+        let default = en.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|d| d.GetId().ok()).map(|p| p.to_string().unwrap_or_default());
+        let Ok(col) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
+        for i in 0..col.GetCount().unwrap_or(0) {
+            let Ok(dev) = col.Item(i) else { continue };
+            let Ok(id) = dev.GetId() else { continue };
+            let id = id.to_string().unwrap_or_default();
+            let name = dev
+                .OpenPropertyStore(STGM_READ)
+                .ok()
+                .and_then(|ps| ps.GetValue(&PKEY_Device_FriendlyName).ok())
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            out.push(OutDev { current: default.as_deref() == Some(id.as_str()), id, name });
+        }
+    }
+    out
+}
+
+// The shell's own (undocumented but long stable) interface for choosing the
+// default sound device, the same one SoundSwitch and the audio PowerShell
+// modules use. Only SetDefaultEndpoint is called; the others keep the slots.
+#[windows::core::interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+unsafe trait IPolicyConfig: windows::core::IUnknown {
+    unsafe fn GetMixFormat(&self, a: PCWSTR, b: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn GetDeviceFormat(&self, a: PCWSTR, b: i32, c: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn ResetDeviceFormat(&self, a: PCWSTR) -> windows::core::HRESULT;
+    unsafe fn SetDeviceFormat(&self, a: PCWSTR, b: *mut core::ffi::c_void, c: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn GetProcessingPeriod(&self, a: PCWSTR, b: i32, c: *mut i64, d: *mut i64) -> windows::core::HRESULT;
+    unsafe fn SetProcessingPeriod(&self, a: PCWSTR, b: *mut i64) -> windows::core::HRESULT;
+    unsafe fn GetShareMode(&self, a: PCWSTR, b: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn SetShareMode(&self, a: PCWSTR, b: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn GetPropertyValue(&self, a: PCWSTR, b: i32, c: *const core::ffi::c_void, d: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn SetPropertyValue(&self, a: PCWSTR, b: i32, c: *const core::ffi::c_void, d: *mut core::ffi::c_void) -> windows::core::HRESULT;
+    unsafe fn SetDefaultEndpoint(&self, a: PCWSTR, role: ERole) -> windows::core::HRESULT;
+    unsafe fn SetEndpointVisibility(&self, a: PCWSTR, b: i32) -> windows::core::HRESULT;
+}
+
+fn set_default_output(id: &str) -> bool {
+    const POLICY_CONFIG: windows::core::GUID = windows::core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    unsafe {
+        let Ok(pc) = CoCreateInstance::<_, IPolicyConfig>(&POLICY_CONFIG, None, CLSCTX_ALL) else {
+            tracing::warn!("cannot switch the sound output: no policy config");
+            return false;
+        };
+        let w: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut ok = true;
+        for role in [eConsole, eMultimedia, eCommunications] {
+            if pc.SetDefaultEndpoint(PCWSTR(w.as_ptr()), role).is_err() {
+                ok = false;
+            }
+        }
+        if !ok {
+            tracing::warn!("switching the sound output failed");
+        }
+        ok
     }
 }
 
@@ -103,6 +182,7 @@ fn read() -> QsState {
 fn apply(c: QsCommand) {
     unsafe {
         match c {
+            QsCommand::RefreshOutputs | QsCommand::SetOutput(_) => {}
             QsCommand::SetVolume(v) => {
                 if let Some(e) = endpoint(eRender) {
                     let _ = e.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
@@ -142,10 +222,20 @@ fn worker(state: Arc<Mutex<QsState>>, rx: Receiver<QsCommand>) {
     unsafe {
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
     }
+    let mut outs: Vec<OutDev> = Vec::new();
     loop {
-        let s = read();
+        let mut s = read();
+        s.outputs = outs.clone();
         *state.lock().unwrap() = s;
         match rx.recv_timeout(Duration::from_millis(1500)) {
+            Ok(QsCommand::RefreshOutputs) => outs = list_outputs(),
+            Ok(QsCommand::SetOutput(i)) => {
+                if let Some(d) = outs.get(i) {
+                    if set_default_output(&d.id) {
+                        outs = list_outputs();
+                    }
+                }
+            }
             Ok(mut c) => {
                 // Volume drags send many values: only the last one matters.
                 while let Ok(next) = rx.try_recv() {

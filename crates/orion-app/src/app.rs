@@ -63,6 +63,7 @@ struct Bar {
     scale: f32,
     /// Physical rectangle the overlay must occupy.
     rect: (i32, i32, i32, i32),
+    raised: bool,
     /// Last targets reported by the UI (logical px), for outside-click tests.
     hits: Vec<Hit>,
     /// Windows shown in the window peek, and their live previews.
@@ -246,6 +247,7 @@ struct App {
     /// The speaker level, read fast so the volume keys show in the pill.
     vol_now: Arc<Mutex<qs::VolumeNow>>,
     vol_rev: u64,
+    outs_seen: Vec<qs::OutDev>,
     /// Volume set by a drag, shown until the device reports it.
     vol_override: Option<(f32, Instant)>,
     launch: Arc<Mutex<Launch>>,
@@ -656,6 +658,7 @@ pub fn run() {
         qs: qs::spawn(),
         vol_now: qs::watch_volume(),
         vol_rev: 0,
+        outs_seen: Vec::new(),
         vol_override: None,
         launch,
         launch_rev: 0,
@@ -936,6 +939,14 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_qs_action(move |a| {
             let Some(ui) = me.upgrade() else { return };
             with_app(&w, |app| qs_action(app, &ui, a.as_str()));
+        });
+        let w2 = weak.clone();
+        ui.on_qs_pick_output(move |i| {
+            with_app(&w2, |app| {
+                if i >= 0 {
+                    app.qs.send(QsCommand::SetOutput(i as usize));
+                }
+            })
         });
         let w = weak.clone();
         ui.on_qs_set_volume(move |v| {
@@ -1300,6 +1311,7 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         planner: RegionPlanner::default(),
         scale: mon.scale,
         rect: (0, 0, 0, 0),
+        raised: false,
         hits: Vec::new(),
         peek: Vec::new(),
         switch: Vec::new(),
@@ -1511,6 +1523,7 @@ fn sync_monitors(shared: &Shared) {
             app.bars.push(bar);
             // Push every text again so the new bar gets them.
             app.texts = Texts::default();
+            app.outs_seen = Vec::new();
             app.launch_rev = 0;
             app.stash_rev = u64::MAX;
             app.todos_dirty = true;
@@ -1688,6 +1701,15 @@ fn tick_region(shared: &Shared) {
             }
         }
         bar.hits = rects;
+        // peeks and cards must show above Settings and the chat, which are
+        // their own topmost windows: rise once when one opens
+        let cards = bar.ui.get_cards_open();
+        if cards && !bar.raised {
+            if let Some(h) = bar.hwnd {
+                overlay::raise(h);
+            }
+        }
+        bar.raised = cards;
         sync_thumbs(bar);
         if !bar.ui.get_wins_open() {
             if let Some(s) = bar.looking.take() {
@@ -2234,6 +2256,13 @@ fn tick_texts(shared: &Shared) {
     }
     app.quiet_was = t.quiet;
     let mut qs = app.qs.state.lock().unwrap().clone();
+    if qs.outputs != app.outs_seen {
+        app.outs_seen = qs.outputs.clone();
+        let items: Vec<OutDev> = qs.outputs.iter().map(|d| OutDev { name: d.name.as_str().into(), current: d.current }).collect();
+        for b in &app.bars {
+            b.ui.set_outs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+        }
+    }
     let vn = *app.vol_now.lock().unwrap();
     if vn.rev > 0 {
         qs.volume = vn.level;
@@ -3539,6 +3568,13 @@ fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
             user::open("ms-settings:sound", None);
             close = true;
         }
+        // the sound outputs page of the quick settings
+        "outputs" => {
+            app.qs.send(QsCommand::RefreshOutputs);
+            ui.set_qs_out(true);
+            ui.set_qs_open(true);
+        }
+        "outputs-back" => ui.set_qs_out(false),
         "lock" => {
             close = true;
             qs::lock();

@@ -52,7 +52,20 @@ pub fn find_code(text: &str) -> Option<String> {
         }
         i = j.max(i + 1);
     }
-    best
+    best.or_else(|| find_alnum_code(text))
+}
+
+/// Six-character codes with letters, like "K7M2QX" (Steam, Epic, some
+/// banks): exactly six capital letters or digits, at least one of each kind.
+fn find_alnum_code(text: &str) -> Option<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|t| {
+            t.len() == 6
+                && t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                && t.chars().any(|c| c.is_ascii_digit())
+                && t.chars().any(|c| c.is_ascii_uppercase())
+        })
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -66,6 +79,13 @@ mod tests {
         assert_eq!(find_code("Votre code de connexion : 482 913").as_deref(), Some("482913"));
         assert_eq!(find_code("Use 7741 to sign in. Don't share it.").as_deref(), Some("7741"));
         assert_eq!(find_code("Code: 123-456").as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn six_character_codes() {
+        assert_eq!(find_code("Your Steam login code: K7M2QX").as_deref(), Some("K7M2QX"));
+        assert_eq!(find_code("Use verification code 9F3A1B to sign in").as_deref(), Some("9F3A1B"));
+        assert_eq!(find_code("Hello from the ACME team"), None);
     }
 
     #[test]
