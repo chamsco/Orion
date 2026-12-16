@@ -31,6 +31,51 @@ fn orion_exe() -> PathBuf {
     me.with_file_name(if cfg!(windows) { "orion.exe" } else { "orion" })
 }
 
+/// A frozen Orion (UI thread stuck) leaves the taskbar hidden and the bar
+/// dead, so it is as bad as a crash: no heartbeat for this long and it is killed.
+const HANG_AFTER_MS: u64 = 20_000;
+/// Start-up gets time before the first beat is expected.
+const START_GRACE: Duration = Duration::from_secs(45);
+
+/// Runs Orion and waits for it, killing it if it stops beating.
+fn run_watched(exe: &PathBuf, args: &[String]) -> std::io::Result<std::process::ExitStatus> {
+    let mut child = Command::new(exe).args(args).env("ORION_GUARDED", "1").spawn()?;
+    let started = Instant::now();
+    // after sleep/resume the first look can see an old beat: need it stale
+    // on three looks in a row
+    let mut stale = 0;
+    loop {
+        if let Some(s) = child.try_wait()? {
+            return Ok(s);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        if started.elapsed() < START_GRACE {
+            continue;
+        }
+        let hung = match orion_platform::state::beat_age_ms() {
+            Some(age) => age > HANG_AFTER_MS,
+            None => true,
+        };
+        stale = if hung { stale + 1 } else { 0 };
+        if stale >= 3 {
+            log("orion stopped responding; killing it");
+            let _ = child.kill();
+            let _ = child.wait();
+            // a non-zero status so the caller counts it as a crash
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::ExitStatusExt;
+                return Ok(std::process::ExitStatus::from_raw(0xDEAD));
+            }
+            #[cfg(not(windows))]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                return Ok(std::process::ExitStatus::from_raw(1 << 8));
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Claude Code's status line (the plan usage widget's data): quick, and
@@ -58,7 +103,8 @@ fn main() {
     let mut crashes: Vec<Instant> = Vec::new();
     loop {
         log(&format!("starting {}", exe.display()));
-        let status = Command::new(&exe).args(&args).env("ORION_GUARDED", "1").status();
+        orion_platform::state::clear_beat();
+        let status = run_watched(&exe, &args);
         restore();
         // Orion's tray host is gone: apps put their icons back on Explorer's
         #[cfg(windows)]

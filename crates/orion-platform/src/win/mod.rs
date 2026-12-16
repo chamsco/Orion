@@ -13,6 +13,7 @@ pub mod media;
 pub mod monitors;
 pub mod notify;
 pub mod overlay;
+pub mod perf;
 pub mod power;
 pub mod procmem;
 pub mod qs;

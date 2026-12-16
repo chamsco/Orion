@@ -69,14 +69,9 @@ fn get_bytes(url: &str) -> windows::core::Result<Vec<u8>> {
     Ok(v)
 }
 
-/// "v0.7.1" / "0.7.1" -> [0, 7, 1]
-fn parts(v: &str) -> Vec<u64> {
-    v.trim().trim_start_matches(['v', 'V']).split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect()
-}
-
-/// Is `a` newer than `b`?
-pub fn newer(a: &str, b: &str) -> bool {
-    parts(a) > parts(b)
+/// Should a build running `me` take version `rel`? (rules in orion-core)
+pub fn newer(rel: &str, me: &str) -> bool {
+    orion_core::version::offer(rel, me)
 }
 
 /// What GitHub says about the latest release.
@@ -210,17 +205,5 @@ pub fn cleanup() {
         for name in FILES.iter().chain(OPTIONAL.iter()) {
             let _ = std::fs::remove_file(here.join(format!("{name}.old")));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::newer;
-    #[test]
-    fn versions() {
-        assert!(newer("v0.7.1", "0.7.0"));
-        assert!(newer("0.10.0", "0.9.9"));
-        assert!(!newer("0.7.0", "0.7.0"));
-        assert!(!newer("v0.6.9", "0.7.0"));
     }
 }
