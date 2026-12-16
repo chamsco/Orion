@@ -29,6 +29,8 @@ pub struct QsState {
     pub bt_on: bool,
     /// Sound outputs, filled once the output panel asked for them.
     pub outputs: Vec<OutDev>,
+    /// Screen brightness 0..=1; None when this screen cannot be dimmed.
+    pub brightness: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -44,6 +46,9 @@ pub enum QsCommand {
     RefreshOutputs,
     /// Make this output (by its id) the default.
     SetOutput(usize),
+    /// Read the brightness again (the control centre opened).
+    RefreshBrightness,
+    SetBrightness(f32),
     SetVolume(f32),
     ToggleMute,
     ToggleMic,
@@ -182,7 +187,7 @@ fn read() -> QsState {
 fn apply(c: QsCommand) {
     unsafe {
         match c {
-            QsCommand::RefreshOutputs | QsCommand::SetOutput(_) => {}
+            QsCommand::RefreshOutputs | QsCommand::SetOutput(_) | QsCommand::RefreshBrightness | QsCommand::SetBrightness(_) => {}
             QsCommand::SetVolume(v) => {
                 if let Some(e) = endpoint(eRender) {
                     let _ = e.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
@@ -223,12 +228,32 @@ fn worker(state: Arc<Mutex<QsState>>, rx: Receiver<QsCommand>) {
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
     }
     let mut outs: Vec<OutDev> = Vec::new();
+    let mut bright: Option<f32> = None;
     loop {
         let mut s = read();
         s.outputs = outs.clone();
+        s.brightness = bright;
         *state.lock().unwrap() = s;
         match rx.recv_timeout(Duration::from_millis(1500)) {
             Ok(QsCommand::RefreshOutputs) => outs = list_outputs(),
+            Ok(QsCommand::RefreshBrightness) => bright = super::brightness::get(),
+            Ok(QsCommand::SetBrightness(v)) => {
+                // a drag sends many values: only the last one is applied
+                let mut v = v;
+                let mut other: Option<QsCommand> = None;
+                while let Ok(next) = rx.try_recv() {
+                    match next {
+                        QsCommand::SetBrightness(n) => v = n,
+                        o => other = Some(o),
+                    }
+                }
+                if super::brightness::set(v) {
+                    bright = Some(v);
+                }
+                if let Some(o) = other {
+                    apply(o);
+                }
+            }
             Ok(QsCommand::SetOutput(i)) => {
                 if let Some(d) = outs.get(i) {
                     if set_default_output(&d.id) {

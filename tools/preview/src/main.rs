@@ -266,6 +266,11 @@ fn main() {
 
     // v12: volume keys and a calendar heads-up in the pill
     ui.set_volume(0.42);
+    ui.set_has_brightness(true);
+    ui.set_brightness(0.7);
+    ui.set_battery_sub("5 h 20 min left".into());
+    ui.set_battery_text("84%".into());
+    ui.set_battery_frac(0.84);
     ui.set_peek_kind(5);
     ui.set_peek_title("Volume 42%".into());
     ui.set_peek_body("".into());

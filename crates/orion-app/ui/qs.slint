@@ -135,6 +135,8 @@ export component VolBar inherits Rectangle {
     in property <Palette> pal;
     in property <float> level;
     in property <bool> muted;
+    // empty: the speaker
+    in property <string> icon;
     callback mute();
     callback set(float);
     callback released();
@@ -185,7 +187,7 @@ export component VolBar inherits Rectangle {
     Icon {
         x: 13px;
         y: (parent.height - 16px) / 2;
-        name: root.muted ? "volume-off" : "volume";
+        name: root.icon != "" ? root.icon : root.muted ? "volume-off" : "volume";
         tint: root.pal.on-tile;
         stroke-w: 1.6px;
     }
@@ -212,25 +214,6 @@ export component VolBar inherits Rectangle {
     }
 }
 
-// The round button beside the slider: opens the sound outputs.
-export component OutButton inherits Rectangle {
-    in property <Palette> pal;
-    callback clicked();
-    width: 38px;
-    height: 38px;
-    border-radius: 19px;
-    background: ta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
-    animate background { duration: 180ms; }
-    Icon {
-        x: 11px;
-        y: 11px;
-        name: "headphones";
-        tint: root.pal.text;
-        stroke-w: 1.5px;
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-}
-
 export component QuickSettings inherits Rectangle {
     in property <Palette> pal;
     in property <string> name;
@@ -249,6 +232,15 @@ export component QuickSettings inherits Rectangle {
     in property <bool> muted;
     in property <bool> mic-present;
     in property <bool> mic-muted;
+    in property <bool> has-brightness;
+    in property <float> brightness;
+    in property <bool> has-battery;
+    in property <string> battery-text;
+    in property <string> battery-sub;
+    in property <float> battery-frac;
+    in property <bool> battery-charging;
+    in property <bool> saver-on;
+    callback set-brightness(float);
     in property <bool> out-view;
     in property <[OutDev]> outs;
     callback pick-output(int);
@@ -344,9 +336,21 @@ export component QuickSettings inherits Rectangle {
             }
         }
 
+        if root.has-brightness: HorizontalLayout {
+            height: 38px;
+            VolBar {
+                horizontal-stretch: 1;
+                pal: root.pal;
+                icon: "sun";
+                level: root.brightness;
+                muted: false;
+                mute => { }
+                set(v) => { root.set-brightness(v); }
+            }
+        }
+
         HorizontalLayout {
             height: 38px;
-            spacing: 10px;
             VolBar {
                 horizontal-stretch: 1;
                 pal: root.pal;
@@ -355,7 +359,62 @@ export component QuickSettings inherits Rectangle {
                 mute => { root.action("mute"); }
                 set(v) => { root.set-volume(v); }
             }
-            OutButton { pal: root.pal; clicked => { root.action("outputs"); } }
+        }
+
+        // battery (laptops): level, time left, battery saver
+        if root.has-battery: Rectangle {
+            height: 54px;
+            border-radius: 18px;
+            background: root.pal.card;
+            Text {
+                x: 16px;
+                y: 9px;
+                text: root.battery-text;
+                color: root.pal.text;
+                font-size: 18px;
+                font-weight: 800;
+            }
+            Text {
+                x: 16px;
+                y: 31px;
+                text: root.battery-sub;
+                color: root.pal.muted;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            Rectangle {
+                x: 112px;
+                y: (parent.height - 8px) / 2;
+                width: parent.width - 112px - 100px - 12px;
+                height: 8px;
+                border-radius: 4px;
+                background: Ink.fg.with-alpha(0.11);
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.battery-frac, 0, 1);
+                    border-radius: 4px;
+                    background: root.battery-charging || root.saver-on ? root.pal.accent : root.battery-frac <= 0.15 ? #ff7a7a : root.pal.text;
+                }
+            }
+            Rectangle {
+                x: parent.width - 100px - 10px;
+                y: 11px;
+                width: 100px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.saver-on ? root.pal.tile-light : sv-ta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
+                animate background { duration: 180ms; }
+                Icon { x: 12px; y: 8px; name: "leaf"; tint: root.saver-on ? root.pal.on-tile : root.pal.muted; stroke-w: 1.4px; }
+                Text {
+                    x: 34px;
+                    text: "Saver";
+                    color: root.saver-on ? root.pal.on-tile : root.pal.muted;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                sv-ta := TouchArea { mouse-cursor: pointer; clicked => { root.action("saver"); } }
+            }
         }
 
         HorizontalLayout {
@@ -371,6 +430,13 @@ export component QuickSettings inherits Rectangle {
             QsButton { pal: root.pal; icon: "snip"; label: "Snip"; clicked => { root.action("snip"); } }
             QsButton { pal: root.pal; icon: "moon"; label: "Night"; clicked => { root.action("night"); } }
             QsButton { pal: root.pal; icon: "headphones"; label: "Output"; clicked => { root.action("outputs"); } }
+        }
+        HorizontalLayout {
+            height: 58px;
+            spacing: 8px;
+            QsButton { pal: root.pal; icon: "cast"; label: "Cast"; clicked => { root.action("cast"); } }
+            QsButton { pal: root.pal; icon: "project"; label: "Project"; clicked => { root.action("project"); } }
+            QsButton { pal: root.pal; icon: "captions"; label: "Captions"; clicked => { root.action("captions"); } }
             QsButton { pal: root.pal; icon: "lock"; label: "Lock"; clicked => { root.action("lock"); } }
         }
     }

@@ -108,6 +108,8 @@ struct Texts {
     greeting: String,
     battery: String,
     battery_frac: f32,
+    battery_sub: String,
+    saver: bool,
     charging: bool,
     mem_visible: bool,
     mem_pct: String,
@@ -248,6 +250,8 @@ struct App {
     vol_now: Arc<Mutex<qs::VolumeNow>>,
     vol_rev: u64,
     outs_seen: Vec<qs::OutDev>,
+    bright_override: Option<(f32, Instant)>,
+    qs_was_open: bool,
     /// Volume set by a drag, shown until the device reports it.
     vol_override: Option<(f32, Instant)>,
     launch: Arc<Mutex<Launch>>,
@@ -659,6 +663,8 @@ pub fn run() {
         vol_now: qs::watch_volume(),
         vol_rev: 0,
         outs_seen: Vec::new(),
+        bright_override: None,
+        qs_was_open: false,
         vol_override: None,
         launch,
         launch_rev: 0,
@@ -939,6 +945,13 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_qs_action(move |a| {
             let Some(ui) = me.upgrade() else { return };
             with_app(&w, |app| qs_action(app, &ui, a.as_str()));
+        });
+        let w3 = weak.clone();
+        ui.on_qs_set_brightness(move |v| {
+            with_app(&w3, |app| {
+                app.bright_override = Some((v.clamp(0.0, 1.0), Instant::now() + Duration::from_millis(1500)));
+                app.qs.send(QsCommand::SetBrightness(v.clamp(0.0, 1.0)));
+            })
         });
         let w2 = weak.clone();
         ui.on_qs_pick_output(move |i| {
@@ -2014,6 +2027,13 @@ fn tick_texts(shared: &Shared) {
         t.battery = format!("{}%", b.percent);
         t.battery_frac = b.percent as f32 / 100.0;
         t.charging = b.charging;
+        t.saver = b.saver;
+        t.battery_sub = match (b.charging, b.secs_left) {
+            (true, _) if b.percent >= 100 => "Fully charged".into(),
+            (true, _) => "Charging".into(),
+            (false, Some(s)) => format!("{} h {:02} min left", s / 3600, s % 3600 / 60),
+            (false, None) => "On battery".into(),
+        };
     }
     if let Some(m) = sysinfo::memory() {
         t.mem_visible = app.cfg.appearance.show_memory;
@@ -2263,6 +2283,26 @@ fn tick_texts(shared: &Shared) {
             b.ui.set_outs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
         }
     }
+    // brightness: read again whenever the control centre opens
+    let qs_open_now = app.bars.iter().any(|b| b.ui.get_qs_open());
+    if qs_open_now && !app.qs_was_open {
+        app.qs.send(QsCommand::RefreshBrightness);
+    }
+    app.qs_was_open = qs_open_now;
+    let bright = match app.bright_override {
+        Some((v, until)) if Instant::now() < until => Some(v),
+        _ => qs.brightness,
+    };
+    for b in &app.bars {
+        if b.ui.get_has_brightness() != bright.is_some() {
+            b.ui.set_has_brightness(bright.is_some());
+        }
+        if let Some(v) = bright {
+            if (b.ui.get_brightness() - v).abs() > 0.004 {
+                b.ui.set_brightness(v);
+            }
+        }
+    }
     let vn = *app.vol_now.lock().unwrap();
     if vn.rev > 0 {
         qs.volume = vn.level;
@@ -2340,6 +2380,8 @@ fn tick_texts(shared: &Shared) {
         push!(battery, set_battery_text);
         push!(mem_total, set_mem_total_text);
         push!(battery_frac, set_battery_frac);
+        push!(battery_sub, set_battery_sub);
+        push!(saver, set_saver_on);
         push!(charging, set_battery_charging);
         push!(mem_visible, set_mem_visible);
         push!(mem_pct, set_mem_pct_text);
@@ -3577,6 +3619,23 @@ fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
             ui.set_qs_open(true);
         }
         "outputs-back" => ui.set_qs_out(false),
+        "saver" => {
+            user::open("ms-settings:batterysaver", None);
+            close = true;
+        }
+        // Windows' own panels for these: Win+K, Win+P, Win+Ctrl+L
+        "cast" => {
+            user::chord(&[0x5B, 0x4B]);
+            close = true;
+        }
+        "project" => {
+            user::chord(&[0x5B, 0x50]);
+            close = true;
+        }
+        "captions" => {
+            user::chord(&[0x5B, 0x11, 0x4C]);
+            close = true;
+        }
         "lock" => {
             close = true;
             qs::lock();

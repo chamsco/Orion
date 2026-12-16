@@ -14,7 +14,7 @@ import "fonts/Figtree-ExtraBold.ttf";
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
 import { MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
-import { QuickSettings, VolBar, OutButton, OutDev } from "qs.slint";
+import { QuickSettings, VolBar, OutDev } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
 import { SettingsWindow, QuickLinkItem, SetTheme, SetFlash, FindHit } from "settings.slint";
@@ -458,6 +458,11 @@ export component BarWindow inherits Window {
     callback qs-action(string);
     callback qs-set-volume(float);
     callback qs-pick-output(int);
+    callback qs-set-brightness(float);
+    in property <bool> has-brightness;
+    in property <float> brightness;
+    in property <string> battery-sub;
+    in property <bool> saver-on;
     in property <[OutDev]> outs;
     in-out property <bool> qs-out: false;
     changed qs-open => {
@@ -1317,6 +1322,15 @@ export component BarWindow inherits Window {
                 mic-present: root.mic-present;
                 mic-muted: root.mic-muted;
                 out-view: root.qs-out;
+                has-brightness: root.has-brightness;
+                brightness: root.brightness;
+                set-brightness(v) => { root.qs-set-brightness(v); }
+                has-battery: root.battery-text != "";
+                battery-text: root.battery-text;
+                battery-sub: root.battery-sub;
+                battery-frac: root.battery-frac;
+                battery-charging: root.battery-charging;
+                saver-on: root.saver-on;
                 outs: root.outs;
                 pick-output(i) => { root.qs-pick-output(i); }
                 action(a) => {
@@ -1613,7 +1627,7 @@ export component BarWindow inherits Window {
             width: parent.width - 28px;
             height: 38px;
             VolBar {
-                width: parent.width - 46px;
+                width: parent.width;
                 pal: root.pal;
                 level: root.muted ? 0 : root.st-vol;
                 muted: root.muted;
@@ -1623,11 +1637,6 @@ export component BarWindow inherits Window {
                     root.qs-set-volume(v);
                 }
                 released => { root.st-dragging = false; }
-            }
-            OutButton {
-                x: parent.width - 38px;
-                pal: root.pal;
-                clicked => { root.qs-action("outputs"); }
             }
         }
     }
