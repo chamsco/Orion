@@ -21,11 +21,15 @@ pub(super) struct PrompterState {
     size: f32,
     /// the script was changed and not saved yet
     dirty: bool,
+    /// Ctrl+Alt+P was pressed: open once the keys are let go (the keys
+    /// held down would otherwise go to the new window and Windows would
+    /// refuse to give it the focus)
+    open_when_free: bool,
 }
 
 impl Default for PrompterState {
     fn default() -> Self {
-        Self { ui: None, tracker: None, listener: None, last_rev: 0, size: 30.0, dirty: false }
+        Self { ui: None, tracker: None, listener: None, last_rev: 0, size: 30.0, dirty: false, open_when_free: false }
     }
 }
 
@@ -140,6 +144,7 @@ fn start(app: &mut App) {
     }
     app.prompter.tracker = Some(t);
     ui.set_reading(true);
+    ui.invoke_focus_keys();
     show(app);
     listen(app, true);
 }
@@ -210,7 +215,16 @@ pub(super) fn tick(app: &mut App) {
     hotkeys::set_enabled(keys);
     if keys {
         if hotkeys::take(&hotkeys::TOGGLE) {
-            toggle(app);
+            tracing::info!("teleprompter key pressed");
+            if is_open(app) {
+                close(app);
+            } else {
+                app.prompter.open_when_free = true;
+            }
+        }
+        if app.prompter.open_when_free && !orion_platform::win::user::ctrl_alt_down() {
+            app.prompter.open_when_free = false;
+            open(app);
         }
         if is_open(app) && app.prompter.tracker.is_some() {
             if hotkeys::take(&hotkeys::NEXT) {

@@ -66,6 +66,11 @@ export component PrompterWindow inherits Window {
     callback smaller();
     callback closed();
     callback script-edited(string);
+    // the keys only reach the card while it has the keyboard focus: after
+    // "Start reading" the text box that had it is gone, so Rust gives it back
+    public function focus-keys() {
+        keys.focus();
+    }
 
     Rectangle {
         border-radius: 22px;
@@ -77,11 +82,11 @@ export component PrompterWindow inherits Window {
         keys := FocusScope {
             key-pressed(e) => {
                 if (root.reading) {
-                    if (e.text == Key.DownArrow || e.text == Key.PageDown || e.text == Key.Return || e.text == " ") {
+                    if (e.text == Key.DownArrow || e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.Return || e.text == " ") {
                         root.next();
                         return accept;
                     }
-                    if (e.text == Key.UpArrow || e.text == Key.PageUp) {
+                    if (e.text == Key.UpArrow || e.text == Key.LeftArrow || e.text == Key.PageUp) {
                         root.prev();
                         return accept;
                     }
@@ -160,6 +165,9 @@ export component PrompterWindow inherits Window {
             width: parent.width;
             height: parent.height - 52px - 12px;
             clip: true;
+            TouchArea {
+                clicked => { keys.focus(); }
+            }
             VerticalLayout {
                 padding-left: 32px;
                 padding-right: 32px;
