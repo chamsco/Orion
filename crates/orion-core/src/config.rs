@@ -25,11 +25,15 @@ pub struct WidgetsConfig {
     pub claude_usage: bool,
     /// Show made-up figures (marked "Sample data") instead of real ones.
     pub sample: bool,
+    /// Teleprompter: speech language tag ("" = Windows' own, "en-US", "fr-FR").
+    pub prompter_language: String,
+    /// Ctrl+Alt+P opens it, Ctrl+Alt+Down / Up move through the script.
+    pub prompter_hotkeys: bool,
 }
 
 impl Default for WidgetsConfig {
     fn default() -> Self {
-        Self { claude_usage: true, sample: false }
+        Self { claude_usage: true, sample: false, prompter_language: String::new(), prompter_hotkeys: true }
     }
 }
 

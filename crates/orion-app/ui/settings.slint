@@ -403,6 +403,9 @@ export component SettingsWindow inherits Window {
     // index into ["3 s", "5 s", "8 s", "12 s"]
     in-out property <int> alert-secs: 1;
     callback stash-clear();
+    callback open-prompter();
+    in-out property <int> prompter-lang;
+    in-out property <bool> prompter-hotkeys: true;
     // Sound and music
     in-out property <bool> hide-volume-osd;
     in-out property <bool> lyrics;
@@ -1592,6 +1595,41 @@ export component SettingsWindow inherits Window {
             // ---------------- Widgets ----------------
             if root.page == 11: VerticalLayout {
                 spacing: 18px;
+                Group {
+                    title: "Teleprompter";
+                    Row {
+                        title: "Open the teleprompter";
+                        help: "A floating script that follows your voice, sentence by sentence. Needs Online speech recognition (Windows → Privacy → Speech) and microphone access.";
+                        control-w: 110px;
+                        Button {
+                            width: 110px;
+                            text: "Open";
+                            primary: true;
+                            clicked => { root.open-prompter(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Speech language";
+                        help: "The language you read in. Windows' own uses your Windows language.";
+                        control-w: 300px;
+                        Seg {
+                            width: 300px;
+                            options: ["Windows'", "English", "Français"];
+                            selected <=> root.prompter-lang;
+                            picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Keys from any app";
+                        help: "Ctrl+Alt+P opens or closes it, Ctrl+Alt+Down and Up go to the next and previous sentence, so you can drive it while recording.";
+                        Toggle {
+                            on <=> root.prompter-hotkeys;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                }
                 Group {
                     title: "Claude plan usage";
                     Row {

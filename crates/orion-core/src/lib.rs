@@ -8,6 +8,7 @@ pub mod otp;
 pub mod quickevent;
 pub mod layout;
 pub mod pill;
+pub mod prompter;
 pub mod theme;
 pub mod usage;
 pub mod version;
