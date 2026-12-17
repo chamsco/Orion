@@ -1,0 +1,242 @@
+// Teleprompter: a small floating card near the top-centre of the screen (close
+// to the camera) that shows the script one sentence at a time and follows the
+// voice. Down / Space / Enter go on, Up goes back, Esc closes. Rust owns the
+// script and the word matching; this only draws.
+import { Icon, Ink } from "parts.slint";
+
+export struct PLine {
+    text: string,
+    // -1 already read, 0 now, 1 coming
+    kind: int,
+}
+
+component PButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    height: 30px;
+    width: self.label == "" ? 30px : 18px + t.preferred-width + (self.icon != "" ? 22px : 0px);
+    border-radius: 15px;
+    background: root.on ? #5b7cff : ta.has-hover ? #ffffff30 : #ffffff1a;
+    animate background { duration: 150ms; }
+    if root.icon != "": Icon {
+        x: root.label == "" ? 7px : 9px;
+        y: 7px;
+        name: root.icon;
+        tint: white;
+        stroke-w: 1.5px;
+    }
+    t := Text {
+        x: root.icon != "" ? 29px : 9px;
+        text: root.label;
+        color: white;
+        font-size: 12px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component PrompterWindow inherits Window {
+    title: "Orion teleprompter";
+    default-font-family: "Figtree";
+    no-frame: true;
+    background: transparent;
+    width: 780px;
+    height: 300px;
+    forward-focus: keys;
+
+    // reading (false: editing the script)
+    in-out property <bool> reading;
+    in property <[PLine]> lines;
+    in-out property <string> script;
+    in property <string> status;
+    in property <bool> listening;
+    in property <string> progress;
+    // reading size, 20..44
+    in-out property <float> size: 30;
+
+    callback start();
+    callback edit();
+    callback next();
+    callback prev();
+    callback toggle-listen();
+    callback bigger();
+    callback smaller();
+    callback closed();
+    callback script-edited(string);
+    // the keys only reach the card while it has the keyboard focus: after
+    // "Start reading" the text box that had it is gone, so Rust gives it back
+    public function focus-keys() {
+        keys.focus();
+    }
+
+    Rectangle {
+        border-radius: 22px;
+        background: #0c0e14f2;
+        border-width: 1px;
+        border-color: #ffffff22;
+        clip: true;
+
+        keys := FocusScope {
+            key-pressed(e) => {
+                if (root.reading) {
+                    if (e.text == Key.DownArrow || e.text == Key.RightArrow || e.text == Key.PageDown || e.text == Key.Return || e.text == " ") {
+                        root.next();
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow || e.text == Key.LeftArrow || e.text == Key.PageUp) {
+                        root.prev();
+                        return accept;
+                    }
+                    if (e.text == "m") {
+                        root.toggle-listen();
+                        return accept;
+                    }
+                }
+                if (e.text == Key.Escape) {
+                    root.closed();
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        // header: drag to move
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 48px;
+            TouchArea {
+                moved => {
+                    // drag the card by its header
+                    root.set-position-delta(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+            Text {
+                x: 20px;
+                text: "Teleprompter";
+                color: #ffffffb0;
+                font-size: 13px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 140px;
+                width: parent.width - 140px - 380px;
+                text: root.reading ? root.status : "";
+                color: root.listening ? #8fe3a0 : #ffffff80;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                x: 0;
+                width: parent.width - 14px;
+                height: parent.height;
+                spacing: 6px;
+                alignment: end;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                if root.reading: Text {
+                    text: root.progress;
+                    color: #ffffff90;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    width: 54px;
+                }
+                if root.reading: PButton { icon: "mic"; label: root.listening ? "Listening" : "Listen"; on: root.listening; clicked => { root.toggle-listen(); } }
+                if root.reading: PButton { label: "A−"; clicked => { root.smaller(); } }
+                if root.reading: PButton { label: "A+"; clicked => { root.bigger(); } }
+                if root.reading: PButton { icon: "text"; label: "Edit"; clicked => { root.edit(); } }
+                PButton { icon: "close"; clicked => { root.closed(); } }
+            }
+        }
+
+        // reading: the sentences
+        if root.reading: Rectangle {
+            x: 0;
+            y: 52px;
+            width: parent.width;
+            height: parent.height - 52px - 12px;
+            clip: true;
+            TouchArea {
+                clicked => { keys.focus(); }
+            }
+            VerticalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                spacing: 10px;
+                alignment: center;
+                for l in root.lines: Text {
+                    text: l.text;
+                    wrap: word-wrap;
+                    color: l.kind == 0 ? white : l.kind < 0 ? #ffffff40 : #ffffff80;
+                    font-size: l.kind == 0 ? root.size * 1px : root.size * 0.62px;
+                    font-weight: l.kind == 0 ? 800 : 600;
+                    horizontal-alignment: center;
+                    animate color, font-size { duration: 220ms; easing: ease-out; }
+                }
+            }
+        }
+
+        // editing: paste the script
+        if !root.reading: Rectangle {
+            x: 20px;
+            y: 54px;
+            width: parent.width - 40px;
+            height: parent.height - 54px - 62px;
+            border-radius: 14px;
+            background: #ffffff10;
+            clip: true;
+            Flickable {
+                x: 12px;
+                y: 10px;
+                width: parent.width - 24px;
+                height: parent.height - 20px;
+                viewport-height: max(self.height, inp.preferred-height);
+                inp := TextInput {
+                    width: parent.width;
+                    text <=> root.script;
+                    wrap: word-wrap;
+                    color: white;
+                    font-size: 15px;
+                    edited => { root.script-edited(self.text); }
+                }
+            }
+            if root.script == "": Text {
+                x: 24px;
+                y: 18px;
+                width: parent.width - 48px;
+                text: "Paste or type your script here. One sentence per line works best.";
+                color: #ffffff55;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+        }
+        if !root.reading: HorizontalLayout {
+            x: 20px;
+            y: parent.height - 52px;
+            width: parent.width - 40px;
+            height: 36px;
+            spacing: 10px;
+            Text {
+                horizontal-stretch: 1;
+                text: "Down, Space or Enter: next sentence · Up: back · M: listening on/off · Ctrl+Alt+Down / Up work from any app";
+                color: #ffffff70;
+                font-size: 11.5px;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            PButton { icon: "check"; label: "Start reading"; on: true; clicked => { root.start(); } }
+        }
+    }
+
+    // moving the card: the window position is set from Rust
+    callback set-position-delta(length, length);
+}

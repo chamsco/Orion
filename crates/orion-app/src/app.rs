@@ -29,6 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 slint::include_modules!();
 
 mod chat;
+mod prompter;
 mod settings;
 
 const WALLPAPER_EVERY: Duration = Duration::from_secs(60);
@@ -264,6 +265,7 @@ struct App {
     start_results: Vec<String>,
     settings: Option<SettingsWindow>,
     chat: chat::ChatState,
+    prompter: prompter::PrompterState,
     procmem: procmem::Handle,
     procmem_rev: u64,
     calendar: calendar::Handle,
@@ -676,6 +678,7 @@ pub fn run() {
         start_results: Vec::new(),
         settings: None,
         chat: Default::default(),
+        prompter: Default::default(),
         procmem: procmem::spawn(),
         procmem_rev: 0,
         calendar: cal_handle,
@@ -720,6 +723,7 @@ pub fn run() {
     }));
     settings::init(&app);
     chat::init(&app);
+    prompter::init(&app);
     load_wallpapers(&app.borrow(), false);
 
     sync_monitors(&app);
@@ -1370,6 +1374,7 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
             items.push(mi("settings", "Orion settings", "settings"));
             items.push(MenuItem { checked: app.cfg.panel.do_not_disturb, ..mi("dnd", "Do not disturb", "moon") });
             items.push(mi("passthrough", "Hide for 8 seconds", "eye-off"));
+            items.push(mi("prompter", "Teleprompter", "text"));
             let tb = if taskbar::is_hidden() { "Show Windows taskbar" } else { "Hide Windows taskbar" };
             items.push(mi("taskbar", tb, "taskbar"));
             if !app.cfg.appearance.show_memory {
@@ -1478,6 +1483,7 @@ fn menu_action(app: &mut App, id: &str) {
             save_config(app);
         }
         "taskmgr" => user::open("taskmgr.exe", None),
+        "prompter" => prompter::toggle(app),
         "hide-memory" | "show-memory" => {
             app.cfg.appearance.show_memory = id == "show-memory";
             save_config(app);
@@ -2371,6 +2377,7 @@ fn tick_texts(shared: &Shared) {
         }
     }
     chat::tick(app);
+    prompter::tick(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {

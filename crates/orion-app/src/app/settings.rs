@@ -21,7 +21,7 @@ const PAGE_WORDS: [&str; 14] = [
     "privacy online data weather calendar ical updates github search stash clear",
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
     "ai chat claude chatgpt anthropic openai api key gpt assistant",
-    "widgets pills gallery processor cpu clocks crypto coins news",
+    "widgets teleprompter prompter script read speech voice pills gallery processor cpu clocks crypto coins news",
     "sound music volume pop-up osd keys hide lyrics synced lrclib now playing media song follow along word",
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
@@ -209,6 +209,8 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_wp_tint(if !a.wallpaper_colors { 0 } else if a.tint == "rich" { 2 } else { 1 });
     ui.set_glass(a.frosted);
     ui.set_liquid(a.liquid);
+    ui.set_prompter_lang(match cfg.widgets.prompter_language.as_str() { "en-US" => 1, "fr-FR" => 2, _ => 0 });
+    ui.set_prompter_hotkeys(cfg.widgets.prompter_hotkeys);
     ui.set_w_usage(cfg.widgets.claude_usage);
     ui.set_w_sample(cfg.widgets.sample);
     usage_state(ui);
@@ -270,6 +272,8 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     }
     c.appearance.frosted = ui.get_glass();
     c.appearance.liquid = ui.get_liquid();
+    c.widgets.prompter_language = ["", "en-US", "fr-FR"][ui.get_prompter_lang().clamp(0, 2) as usize].into();
+    c.widgets.prompter_hotkeys = ui.get_prompter_hotkeys();
     c.widgets.claude_usage = ui.get_w_usage();
     c.widgets.sample = ui.get_w_sample();
     c.appearance.island_color = if ui.get_glass_bar() == 0 { "main".into() } else { "behind".into() };
@@ -470,6 +474,10 @@ fn open_now(app: &mut App, page: i32) {
             });
         });
         let w = me.clone();
+        let wp = me.clone();
+        ui.on_open_prompter(move || {
+            with_app(&wp, |app| prompter::open(app));
+        });
         ui.on_stash_clear(move || {
             with_app(&w, |app| app.stash.send(stash::Command::Clear));
         });
