@@ -15,7 +15,7 @@ use orion_platform::win::notify::{self, Notif};
 use orion_platform::win::overlay;
 use orion_platform::win::shell::{self, AppBar};
 use orion_platform::win::weather::{self, Sky};
-use orion_platform::win::{calendar, keys, lyrics, perf, procmem, tray, update};
+use orion_platform::win::{calendar, keys, lyrics, mediakeys, perf, procmem, tray, update};
 use orion_platform::win::{game, glass, helper, power, sysinfo, taskbar, user, wallpaper, RawHwnd};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
@@ -63,6 +63,7 @@ struct Bar {
     scale: f32,
     /// Physical rectangle the overlay must occupy.
     rect: (i32, i32, i32, i32),
+    raised: bool,
     /// Last targets reported by the UI (logical px), for outside-click tests.
     hits: Vec<Hit>,
     /// Windows shown in the window peek, and their live previews.
@@ -107,6 +108,8 @@ struct Texts {
     greeting: String,
     battery: String,
     battery_frac: f32,
+    battery_sub: String,
+    saver: bool,
     charging: bool,
     mem_visible: bool,
     mem_pct: String,
@@ -246,6 +249,9 @@ struct App {
     /// The speaker level, read fast so the volume keys show in the pill.
     vol_now: Arc<Mutex<qs::VolumeNow>>,
     vol_rev: u64,
+    outs_seen: Vec<qs::OutDev>,
+    bright_override: Option<(f32, Instant)>,
+    qs_was_open: bool,
     /// Volume set by a drag, shown until the device reports it.
     vol_override: Option<(f32, Instant)>,
     launch: Arc<Mutex<Launch>>,
@@ -301,6 +307,7 @@ struct App {
     dismissed: HashSet<u32>,
     cal_offset: i32,
     cal_key: (i32, u32, u32, i32),
+    cal_sunday: bool,
     picture: Arc<Mutex<Option<(u32, u32, Vec<u8>)>>>,
     picture_shown: bool,
 }
@@ -656,6 +663,9 @@ pub fn run() {
         qs: qs::spawn(),
         vol_now: qs::watch_volume(),
         vol_rev: 0,
+        outs_seen: Vec::new(),
+        bright_override: None,
+        qs_was_open: false,
         vol_override: None,
         launch,
         launch_rev: 0,
@@ -704,6 +714,7 @@ pub fn run() {
         dismissed: HashSet::new(),
         cal_offset: 0,
         cal_key: (0, 0, 0, i32::MIN),
+        cal_sunday: false,
         picture,
         picture_shown: false,
     }));
@@ -821,6 +832,7 @@ fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
     ui.set_gap(match cfg.appearance.spacing.as_str() { "tight" => 6.0, "roomy" => 16.0, _ => 10.0 });
     ui.set_peek_k(match cfg.appearance.peek_speed.as_str() { "quick" => 0.55, "relaxed" => 1.7, _ => 1.0 });
     ui.set_boot_anim(cfg.appearance.startup_animation);
+    ui.set_magnify(cfg.appearance.magnify);
 }
 
 /// Run `f` with the app state, unless it is busy (re-entrant UI callback).
@@ -936,6 +948,21 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         ui.on_qs_action(move |a| {
             let Some(ui) = me.upgrade() else { return };
             with_app(&w, |app| qs_action(app, &ui, a.as_str()));
+        });
+        let w3 = weak.clone();
+        ui.on_qs_set_brightness(move |v| {
+            with_app(&w3, |app| {
+                app.bright_override = Some((v.clamp(0.0, 1.0), Instant::now() + Duration::from_millis(1500)));
+                app.qs.send(QsCommand::SetBrightness(v.clamp(0.0, 1.0)));
+            })
+        });
+        let w2 = weak.clone();
+        ui.on_qs_pick_output(move |i| {
+            with_app(&w2, |app| {
+                if i >= 0 {
+                    app.qs.send(QsCommand::SetOutput(i as usize));
+                }
+            })
         });
         let w = weak.clone();
         ui.on_qs_set_volume(move |v| {
@@ -1273,7 +1300,13 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
                         "double" => tray::Click::Double,
                         _ => tray::Click::Left,
                     };
-                    tray::click(icon, k, sx, sy);
+                    // Shift + right-click ends the program
+                    let shift = orion_platform::win::user::shift_down();
+                    if shift && matches!(k, tray::Click::Right) {
+                        tray::quit(icon);
+                    } else {
+                        tray::click(icon, k, sx, sy);
+                    }
                 }
             });
         });
@@ -1300,6 +1333,7 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         planner: RegionPlanner::default(),
         scale: mon.scale,
         rect: (0, 0, 0, 0),
+        raised: false,
         hits: Vec::new(),
         peek: Vec::new(),
         switch: Vec::new(),
@@ -1511,6 +1545,7 @@ fn sync_monitors(shared: &Shared) {
             app.bars.push(bar);
             // Push every text again so the new bar gets them.
             app.texts = Texts::default();
+            app.outs_seen = Vec::new();
             app.launch_rev = 0;
             app.stash_rev = u64::MAX;
             app.todos_dirty = true;
@@ -1688,6 +1723,15 @@ fn tick_region(shared: &Shared) {
             }
         }
         bar.hits = rects;
+        // peeks and cards must show above Settings and the chat, which are
+        // their own topmost windows: rise once when one opens
+        let cards = bar.ui.get_cards_open();
+        if cards && !bar.raised {
+            if let Some(h) = bar.hwnd {
+                overlay::raise(h);
+            }
+        }
+        bar.raised = cards;
         sync_thumbs(bar);
         if !bar.ui.get_wins_open() {
             if let Some(s) = bar.looking.take() {
@@ -1992,6 +2036,13 @@ fn tick_texts(shared: &Shared) {
         t.battery = format!("{}%", b.percent);
         t.battery_frac = b.percent as f32 / 100.0;
         t.charging = b.charging;
+        t.saver = b.saver;
+        t.battery_sub = match (b.charging, b.secs_left) {
+            (true, _) if b.percent >= 100 => "Fully charged".into(),
+            (true, _) => "Charging".into(),
+            (false, Some(s)) => format!("{} h {:02} min left", s / 3600, s % 3600 / 60),
+            (false, None) => "On battery".into(),
+        };
     }
     if let Some(m) = sysinfo::memory() {
         t.mem_visible = app.cfg.appearance.show_memory;
@@ -2234,6 +2285,33 @@ fn tick_texts(shared: &Shared) {
     }
     app.quiet_was = t.quiet;
     let mut qs = app.qs.state.lock().unwrap().clone();
+    if qs.outputs != app.outs_seen {
+        app.outs_seen = qs.outputs.clone();
+        let items: Vec<OutDev> = qs.outputs.iter().map(|d| OutDev { name: d.name.as_str().into(), current: d.current }).collect();
+        for b in &app.bars {
+            b.ui.set_outs(slint::ModelRc::new(slint::VecModel::from(items.clone())));
+        }
+    }
+    // brightness: read again whenever the control centre opens
+    let qs_open_now = app.bars.iter().any(|b| b.ui.get_qs_open());
+    if qs_open_now && !app.qs_was_open {
+        app.qs.send(QsCommand::RefreshBrightness);
+    }
+    app.qs_was_open = qs_open_now;
+    let bright = match app.bright_override {
+        Some((v, until)) if Instant::now() < until => Some(v),
+        _ => qs.brightness,
+    };
+    for b in &app.bars {
+        if b.ui.get_has_brightness() != bright.is_some() {
+            b.ui.set_has_brightness(bright.is_some());
+        }
+        if let Some(v) = bright {
+            if (b.ui.get_brightness() - v).abs() > 0.004 {
+                b.ui.set_brightness(v);
+            }
+        }
+    }
     let vn = *app.vol_now.lock().unwrap();
     if vn.rev > 0 {
         qs.volume = vn.level;
@@ -2311,6 +2389,8 @@ fn tick_texts(shared: &Shared) {
         push!(battery, set_battery_text);
         push!(mem_total, set_mem_total_text);
         push!(battery_frac, set_battery_frac);
+        push!(battery_sub, set_battery_sub);
+        push!(saver, set_saver_on);
         push!(charging, set_battery_charging);
         push!(mem_visible, set_mem_visible);
         push!(mem_pct, set_mem_pct_text);
@@ -2763,7 +2843,8 @@ fn tick_lists(app: &mut App) {
     let key = (today.year(), today.month(), today.day(), app.cal_offset);
     let minute = chrono::Local::now().naive_local().and_utc().timestamp() / 60;
     let cal_rev = app.calendar.lock().unwrap().rev.wrapping_add(app.my_rev << 32);
-    let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev;
+    let sunday = app.cfg.calendar.sunday_first;
+    let need = (cal_rev, minute) != app.agenda_key || key != app.cal_key || cal_rev != app.cal_rev || sunday != app.cal_sunday;
     let mut events = if need { app.calendar.lock().unwrap().events.clone() } else { Vec::new() };
     if need {
         events.extend(app.my_events.iter().map(|e| ical::Event::single(&format!("local-{}", e.id), &e.title, e.start, e.end, e.all_day)));
@@ -2773,14 +2854,15 @@ fn tick_lists(app: &mut App) {
         set_agenda(app, &events);
         heads_up(app, &events);
     }
-    if key != app.cal_key || cal_rev != app.cal_rev {
+    if key != app.cal_key || cal_rev != app.cal_rev || sunday != app.cal_sunday {
+        app.cal_sunday = sunday;
         app.cal_rev = cal_rev;
-        let first_weekday_init = app.cal_key.3 == i32::MIN;
         app.cal_key = key;
         let months = today.year() * 12 + today.month0() as i32 + app.cal_offset;
         let (y, m) = (months.div_euclid(12), months.rem_euclid(12) as u32 + 1);
         if let Some(first) = chrono::NaiveDate::from_ymd_opt(y, m, 1) {
-            let lead = first.weekday().num_days_from_monday() as i64;
+            let from_start = |d: chrono::NaiveDate| if sunday { d.weekday().num_days_from_sunday() } else { d.weekday().num_days_from_monday() } as i64;
+            let lead = from_start(first);
             let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) };
             let len = next.map(|n| (n - first).num_days()).unwrap_or(30);
             let cells = ((lead + len + 6) / 7) * 7;
@@ -2798,13 +2880,14 @@ fn tick_lists(app: &mut App) {
             }
             let weekdays: Vec<SharedString> = (0..7)
                 .map(|i| {
-                    // 2024-01-01 was a Monday
-                    let w = sysinfo::format_date(2024, 1, 1 + i, "ddd");
+                    // 2024-01-01 was a Monday, 2023-12-31 a Sunday
+                    let d = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap() + chrono::Duration::days(i as i64 - if sunday { 1 } else { 0 });
+                    let w = sysinfo::format_date(d.year(), d.month(), d.day(), "ddd");
                     w.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default().into()
                 })
                 .collect();
             // this week, for the calendar tile
-            let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+            let monday = today - chrono::Duration::days(from_start(today));
             let week_busy = event_days(&events, monday, monday + chrono::Duration::days(7));
             let week: Vec<CalDay> = (0..7)
                 .map(|i| {
@@ -2828,7 +2911,7 @@ fn tick_lists(app: &mut App) {
                 b.ui.set_today_text(today_text.clone().into());
                 b.ui.set_cal_title(title.clone().into());
                 b.ui.set_cal_days(slint::ModelRc::new(slint::VecModel::from(days.clone())));
-                if first_weekday_init || b.ui.get_cal_weekdays().row_count() == 0 {
+                {
                     b.ui.set_cal_weekdays(slint::ModelRc::new(slint::VecModel::from(weekdays.clone())));
                 }
             }
@@ -2981,6 +3064,8 @@ fn tick_slow(shared: &Shared) {
         }
     }
     tray::keep_first();
+    // the volume keys are ours only while not in a game
+    mediakeys::set_enabled(app.cfg.shell.hide_volume_osd && !app.game);
     update_winkey(app);
     let want_light = match app.cfg.appearance.theme.as_str() {
         "light" => true,
@@ -3180,6 +3265,11 @@ fn refresh_apps(app: &mut App) {
             let name = pretty_name(&o.exe, &o.title);
             entries.push((Entry { exe: o.exe.clone(), hwnds: windows_of(&o.exe), pinned: false, target: None }, name, None));
         }
+    }
+    // launchers and the like that the user keeps off the bar
+    if !app.cfg.apps.hidden.is_empty() {
+        let hidden = &app.cfg.apps.hidden;
+        entries.retain(|(e, _, _)| !hidden.iter().any(|h| h.eq_ignore_ascii_case(&file_name_lower(&e.exe))));
     }
     // Only the most recently used apps fit: remember who is in front, keep
     // the top `max_shown`, in their usual order.
@@ -3537,6 +3627,30 @@ fn qs_action(app: &mut App, ui: &BarWindow, a: &str) {
         }
         "output" => {
             user::open("ms-settings:sound", None);
+            close = true;
+        }
+        // the sound outputs page of the quick settings
+        "outputs" => {
+            app.qs.send(QsCommand::RefreshOutputs);
+            ui.set_qs_out(true);
+            ui.set_qs_open(true);
+        }
+        "outputs-back" => ui.set_qs_out(false),
+        "saver" => {
+            user::open("ms-settings:batterysaver", None);
+            close = true;
+        }
+        // Windows' own panels for these: Win+K, Win+P, Win+Ctrl+L
+        "cast" => {
+            user::chord(&[0x5B, 0x4B]);
+            close = true;
+        }
+        "project" => {
+            user::chord(&[0x5B, 0x50]);
+            close = true;
+        }
+        "captions" => {
+            user::chord(&[0x5B, 0x11, 0x4C]);
             close = true;
         }
         "lock" => {

@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "orion-core"
-version = "0.0.21"
+version = "0.0.24"
 dependencies = [
  "chrono",
  "serde",

@@ -11,9 +11,9 @@ const APPS_MAX: [u32; 5] = [6, 8, 10, 14, 0];
 const PAGE_NAMES: [&str; 14] = ["general", "islands", "appearance", "home panel", "search", "games", "about", "notifications", "privacy", "shortcuts", "ai chat", "widgets", "sound and music", "windows"];
 const PAGE_WORDS: [&str; 14] = [
     "general start windows sign in name greeting help restore defaults reset replay start-up startup animation",
-    "islands peek hover background tray icons memory ram wallpaper pill apps shown recent quick slow delay",
+    "islands magnify zoom still icons peek hover background tray icons memory ram wallpaper pill apps shown recent quick slow delay",
     "appearance colours colors wallpaper accent theme tint clock hours 12 24 seconds time spacing gap space animation start-up startup",
-    "home panel layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
+    "home panel week sunday monday first day layout list tiles sections now playing music stash to-do todo notifications calendar ical weather town units celsius fahrenheit timer focus presets",
     "search web google duckduckgo bing brave quick links",
     "games game mode anti-cheat vanguard valorant full-screen",
     "about version update updates upgrade new check restart settings file config logs",
@@ -22,7 +22,7 @@ const PAGE_WORDS: [&str; 14] = [
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
     "ai chat claude chatgpt anthropic openai api key gpt assistant",
     "widgets pills gallery processor cpu clocks crypto coins news",
-    "sound music lyrics synced lrclib now playing media song follow along word",
+    "sound music volume pop-up osd keys hide lyrics synced lrclib now playing media song follow along word",
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
 const ALERT_SECS: [u32; 4] = [3, 5, 8, 12];
@@ -190,11 +190,13 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_clock_seconds(a.clock_seconds);
     ui.set_spacing(match a.spacing.as_str() { "tight" => 0, "roomy" => 2, _ => 1 });
     ui.set_startup_animation(a.startup_animation);
+    ui.set_magnify(a.magnify);
     ui.set_peek_speed(match a.peek_speed.as_str() { "quick" => 0, "relaxed" => 2, _ => 1 });
     ui.set_stash_alerts(cfg.panel.stash_alerts);
     ui.set_alert_secs(ALERT_SECS.iter().position(|&x| x == cfg.panel.alert_seconds).unwrap_or(1) as i32);
     ui.set_peek_on_hover(cfg.shell.peek_on_hover);
     ui.set_tray_icons(cfg.shell.tray_icons);
+    ui.set_hide_volume_osd(cfg.shell.hide_volume_osd);
     ui.set_show_memory(cfg.appearance.show_memory);
     ui.set_dnd(cfg.panel.do_not_disturb);
     ui.set_show_wallpaper(cfg.appearance.show_wallpaper);
@@ -219,6 +221,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_show_todo(cfg.panel.show_todo);
     ui.set_show_notifs(cfg.panel.show_notifs);
     ui.set_show_cal(cfg.panel.show_calendar);
+    ui.set_sunday_first(cfg.calendar.sunday_first);
     ui.set_heads_up(HEADS_UP.iter().position(|&m| m == cfg.calendar.heads_up).unwrap_or(3) as i32);
     ui.set_town(cfg.weather.town.clone().into());
     ui.set_ai_provider(if cfg.ai.provider == "chatgpt" { 1 } else { 0 });
@@ -248,11 +251,13 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.appearance.clock_seconds = ui.get_clock_seconds();
     c.appearance.spacing = ["tight", "normal", "roomy"][ui.get_spacing().clamp(0, 2) as usize].into();
     c.appearance.startup_animation = ui.get_startup_animation();
+    c.appearance.magnify = ui.get_magnify();
     c.appearance.peek_speed = ["quick", "normal", "relaxed"][ui.get_peek_speed().clamp(0, 2) as usize].into();
     c.panel.stash_alerts = ui.get_stash_alerts();
     c.panel.alert_seconds = ALERT_SECS[ui.get_alert_secs().clamp(0, 3) as usize];
     c.shell.peek_on_hover = ui.get_peek_on_hover();
     c.shell.tray_icons = ui.get_tray_icons();
+    c.shell.hide_volume_osd = ui.get_hide_volume_osd();
     c.appearance.show_memory = ui.get_show_memory();
     c.panel.do_not_disturb = ui.get_dnd();
     c.appearance.show_wallpaper = ui.get_show_wallpaper();
@@ -277,6 +282,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.panel.show_todo = ui.get_show_todo();
     c.panel.show_notifs = ui.get_show_notifs();
     c.panel.show_calendar = ui.get_show_cal();
+    c.calendar.sunday_first = ui.get_sunday_first();
     c.calendar.heads_up = HEADS_UP[ui.get_heads_up().clamp(0, 4) as usize];
     c.weather.town = ui.get_town().trim().to_string();
     c.ai.provider = if ui.get_ai_provider() == 1 { "chatgpt" } else { "claude" }.into();

@@ -419,6 +419,8 @@ export component TrayCard inherits Card {
     callback tray-click(int, string, length, length);
     property <int> per-row: max(1, floor((self.width - 16px) / 34px));
     property <int> hot: -1;
+    callback hover(bool);
+    changed hot => { root.hover(root.hot >= 0); }
     base: root.pal.card;
     height: 34px + ceil(root.tray.length / self.per-row) * 34px + 6px;
     Icon { x: 12px; y: 10px; width: 13px; height: 13px; name: "grid"; tint: root.pal.muted; stroke-w: 1.5px; }

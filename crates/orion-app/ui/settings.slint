@@ -397,12 +397,14 @@ export component SettingsWindow inherits Window {
     in-out property <bool> startup-animation;
     // 0 quick, 1 normal, 2 relaxed
     in-out property <int> peek-speed: 1;
+    in-out property <bool> magnify: true;
     // Notifications
     in-out property <bool> stash-alerts;
     // index into ["3 s", "5 s", "8 s", "12 s"]
     in-out property <int> alert-secs: 1;
     callback stash-clear();
     // Sound and music
+    in-out property <bool> hide-volume-osd;
     in-out property <bool> lyrics;
     in-out property <bool> lyrics-follow;
     // AI chat
@@ -441,6 +443,7 @@ export component SettingsWindow inherits Window {
     in property <[string]> calendars;
     // index into HEADS_UP: off, 5, 15, 30, 60 minutes
     in-out property <int> heads-up: 3;
+    in-out property <bool> sunday-first;
     // Search
     in-out property <int> engine;
     in-out property <[QuickLinkItem]> links;
@@ -923,7 +926,7 @@ export component SettingsWindow inherits Window {
                     Line { }
                     Row {
                         title: "Background (tray icons)";
-                        help: "Show the apps' tray icons in the home panel. Click, double-click and right-click work as on the Windows taskbar.";
+                        help: "Show the apps' tray icons in the home panel. Click, double-click and right-click work as on the Windows taskbar. Shift + right-click ends the program.";
                         Toggle {
                             on <=> root.tray-icons;
                             toggled => { root.changed(); }
@@ -957,6 +960,15 @@ export component SettingsWindow inherits Window {
                             options: ["6", "8", "10", "14", "All"];
                             selected <=> root.apps-max;
                             picked => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Magnify app icons";
+                        help: "The icon under the pointer grows and the island dips below it. Off keeps every icon still.";
+                        Toggle {
+                            on <=> root.magnify;
+                            toggled => { root.changed(); }
                         }
                     }
                     Line { }
@@ -1245,6 +1257,15 @@ export component SettingsWindow inherits Window {
                                     cu.text = "";
                                 }
                             }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Weeks start on Sunday";
+                        help: "The calendar and the week strip. Off: Monday.";
+                        Toggle {
+                            on <=> root.sunday-first;
+                            toggled => { root.changed(); }
                         }
                     }
                     Line { }
@@ -1620,6 +1641,15 @@ export component SettingsWindow inherits Window {
             if root.page == 12: VerticalLayout {
                 spacing: 18px;
                 Group {
+                    Row {
+                        title: "Hide Windows' volume pop-up";
+                        help: "Orion takes the volume keys and shows the level in the pill instead. Off if another program needs those keys.";
+                        Toggle {
+                            on <=> root.hide-volume-osd;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
                     Row {
                         title: "Synced lyrics";
                         help: "Under the music in the home panel, from LRCLIB. Only the song's title, artist and length are sent.";

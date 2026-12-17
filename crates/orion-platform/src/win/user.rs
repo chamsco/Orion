@@ -50,6 +50,25 @@ pub fn first_name() -> String {
 
 /// Open a file, folder, program or URI (e.g. "ms-settings:dateandtime")
 /// the way Explorer would.
+pub fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 }
+}
+
+/// Press keys together (Win+K, Win+P…): down in order, up in reverse.
+pub fn chord(vks: &[u16]) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY};
+    let k = |vk: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: 0 } },
+    };
+    let mut seq: Vec<INPUT> = vks.iter().map(|&v| k(v, false)).collect();
+    seq.extend(vks.iter().rev().map(|&v| k(v, true)));
+    unsafe {
+        SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
 pub fn open(target: &str, args: Option<&str>) {
     open_verb("open", target, args);
 }

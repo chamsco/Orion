@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod apps;
 pub mod audio;
+pub mod brightness;
 pub mod calendar;
 pub mod game;
 pub mod glass;
@@ -10,6 +11,7 @@ pub mod helper;
 pub mod keys;
 pub mod launcher;
 pub mod media;
+pub mod mediakeys;
 pub mod monitors;
 pub mod notify;
 pub mod overlay;

@@ -5,4 +5,6 @@ pub mod palette;
 pub mod state;
 
 #[cfg(windows)]
+extern crate windows_core;
+#[cfg(windows)]
 pub mod win;

@@ -123,6 +123,97 @@ component QsButton inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+export struct OutDev {
+    name: string,
+    current: bool,
+}
+
+// The volume slider: the level sits inside the bar and is drawn twice, in
+// the colour for the empty part and in the colour for the filled part, each
+// clipped to its part, so every digit reads whatever is behind it.
+export component VolBar inherits Rectangle {
+    in property <Palette> pal;
+    in property <float> level;
+    in property <bool> muted;
+    // empty: the speaker
+    in property <string> icon;
+    callback mute();
+    callback set(float);
+    callback released();
+    property <float> drag-v;
+    property <float> shown: ta.pressed ? root.drag-v : root.level;
+    property <length> fill-w: max(38px, self.width * clamp(root.shown, 0, 1));
+    height: 38px;
+    border-radius: 19px;
+    background: root.pal.card;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: root.fill-w;
+        height: parent.height;
+        border-radius: 19px;
+        background: root.pal.tile-light;
+        animate width { duration: ta.pressed ? 0ms : 220ms; easing: ease-out; }
+    }
+    Text {
+        x: parent.width - 52px;
+        width: 40px;
+        height: parent.height;
+        text: round(root.shown * 100);
+        color: root.pal.text;
+        font-size: 13px;
+        font-weight: 700;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+    }
+    Rectangle {
+        x: 0;
+        width: root.fill-w;
+        height: parent.height;
+        clip: true;
+        animate width { duration: ta.pressed ? 0ms : 220ms; easing: ease-out; }
+        Text {
+            x: root.width - 52px;
+            width: 40px;
+            height: parent.height;
+            text: round(root.shown * 100);
+            color: root.pal.on-tile;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    Icon {
+        x: 13px;
+        y: (parent.height - 16px) / 2;
+        name: root.icon != "" ? root.icon : root.muted ? "volume-off" : "volume";
+        tint: root.pal.on-tile;
+        stroke-w: 1.6px;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up) {
+                root.released();
+            }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                if (self.mouse-x < 38px) {
+                    root.mute();
+                } else {
+                    root.drag-v = clamp(self.mouse-x / self.width, 0, 1);
+                    root.set(root.drag-v);
+                }
+            }
+        }
+        moved => {
+            if (self.pressed && self.pressed-x >= 38px) {
+                root.drag-v = clamp(self.mouse-x / self.width, 0, 1);
+                root.set(root.drag-v);
+            }
+        }
+    }
+}
+
 export component QuickSettings inherits Rectangle {
     in property <Palette> pal;
     in property <string> name;
@@ -141,16 +232,25 @@ export component QuickSettings inherits Rectangle {
     in property <bool> muted;
     in property <bool> mic-present;
     in property <bool> mic-muted;
+    in property <bool> has-brightness;
+    in property <float> brightness;
+    in property <bool> has-battery;
+    in property <string> battery-text;
+    in property <string> battery-sub;
+    in property <float> battery-frac;
+    in property <bool> battery-charging;
+    in property <bool> saver-on;
+    callback set-brightness(float);
+    in property <bool> out-view;
+    in property <[OutDev]> outs;
+    callback pick-output(int);
     callback action(string);
     callback set-volume(float);
     callback header-clicked();
-    out property <length> content-h: col.preferred-height;
-
-    property <bool> dragging: vol-ta.pressed;
-    property <float> drag-v;
-    property <float> shown-v: root.dragging ? root.drag-v : (root.muted ? 0 : root.volume);
+    out property <length> content-h: root.out-view ? out-col.preferred-height : col.preferred-height;
 
     col := VerticalLayout {
+        visible: !root.out-view;
         padding: 14px;
         spacing: 10px;
         alignment: start;
@@ -236,56 +336,84 @@ export component QuickSettings inherits Rectangle {
             }
         }
 
+        if root.has-brightness: HorizontalLayout {
+            height: 38px;
+            VolBar {
+                horizontal-stretch: 1;
+                pal: root.pal;
+                icon: "sun";
+                level: root.brightness;
+                muted: false;
+                mute => { }
+                set(v) => { root.set-brightness(v); }
+            }
+        }
+
         HorizontalLayout {
             height: 38px;
-            spacing: 10px;
-            vol := Rectangle {
+            VolBar {
                 horizontal-stretch: 1;
-                border-radius: 19px;
-                background: root.pal.card;
-                clip: true;
-                Rectangle {
-                    x: 0;
-                    width: max(38px, parent.width * clamp(root.shown-v, 0, 1));
-                    height: parent.height;
-                    border-radius: 19px;
-                    background: root.pal.tile-light;
-                    animate width { duration: root.dragging ? 0ms : 220ms; easing: ease-out; }
-                }
-                Icon {
-                    x: 13px;
-                    y: (parent.height - 16px) / 2;
-                    name: root.muted ? "volume-off" : "volume";
-                    tint: root.pal.on-tile;
-                    stroke-w: 1.6px;
-                }
-                vol-ta := TouchArea {
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                            if (self.mouse-x < 38px) {
-                                root.action("mute");
-                            } else {
-                                root.drag-v = clamp(self.mouse-x / self.width, 0, 1);
-                                root.set-volume(root.drag-v);
-                            }
-                        }
-                    }
-                    moved => {
-                        if (self.pressed && self.pressed-x >= 38px) {
-                            root.drag-v = clamp(self.mouse-x / self.width, 0, 1);
-                            root.set-volume(root.drag-v);
-                        }
-                    }
-                }
+                pal: root.pal;
+                level: root.muted ? 0 : root.volume;
+                muted: root.muted;
+                mute => { root.action("mute"); }
+                set(v) => { root.set-volume(v); }
+            }
+        }
+
+        // battery (laptops): level, time left, battery saver
+        if root.has-battery: Rectangle {
+            height: 54px;
+            border-radius: 18px;
+            background: root.pal.card;
+            Text {
+                x: 16px;
+                y: 9px;
+                text: root.battery-text;
+                color: root.pal.text;
+                font-size: 18px;
+                font-weight: 800;
             }
             Text {
-                width: 30px;
-                text: round(root.shown-v * 100);
+                x: 16px;
+                y: 31px;
+                text: root.battery-sub;
                 color: root.pal.muted;
-                font-size: 13px;
-                font-weight: 700;
-                vertical-alignment: center;
-                horizontal-alignment: right;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            Rectangle {
+                x: 112px;
+                y: (parent.height - 8px) / 2;
+                width: parent.width - 112px - 100px - 12px;
+                height: 8px;
+                border-radius: 4px;
+                background: Ink.fg.with-alpha(0.11);
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.battery-frac, 0, 1);
+                    border-radius: 4px;
+                    background: root.battery-charging || root.saver-on ? root.pal.accent : root.battery-frac <= 0.15 ? #ff7a7a : root.pal.text;
+                }
+            }
+            Rectangle {
+                x: parent.width - 100px - 10px;
+                y: 11px;
+                width: 100px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.saver-on ? root.pal.tile-light : sv-ta.has-hover ? Ink.fg.with-alpha(0.149) : Ink.fg.with-alpha(0.078);
+                animate background { duration: 180ms; }
+                Icon { x: 12px; y: 8px; name: "leaf"; tint: root.saver-on ? root.pal.on-tile : root.pal.muted; stroke-w: 1.4px; }
+                Text {
+                    x: 34px;
+                    text: "Saver";
+                    color: root.saver-on ? root.pal.on-tile : root.pal.muted;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                sv-ta := TouchArea { mouse-cursor: pointer; clicked => { root.action("saver"); } }
             }
         }
 
@@ -301,8 +429,90 @@ export component QuickSettings inherits Rectangle {
             }
             QsButton { pal: root.pal; icon: "snip"; label: "Snip"; clicked => { root.action("snip"); } }
             QsButton { pal: root.pal; icon: "moon"; label: "Night"; clicked => { root.action("night"); } }
-            QsButton { pal: root.pal; icon: "headphones"; label: "Output"; clicked => { root.action("output"); } }
+            QsButton { pal: root.pal; icon: "headphones"; label: "Output"; clicked => { root.action("outputs"); } }
+        }
+        HorizontalLayout {
+            height: 58px;
+            spacing: 8px;
+            QsButton { pal: root.pal; icon: "cast"; label: "Cast"; clicked => { root.action("cast"); } }
+            QsButton { pal: root.pal; icon: "project"; label: "Project"; clicked => { root.action("project"); } }
+            QsButton { pal: root.pal; icon: "captions"; label: "Captions"; clicked => { root.action("captions"); } }
             QsButton { pal: root.pal; icon: "lock"; label: "Lock"; clicked => { root.action("lock"); } }
+        }
+    }
+
+    // ---- the sound outputs: the same card, another page ----
+    out-col := VerticalLayout {
+        visible: root.out-view;
+        padding: 14px;
+        spacing: 10px;
+        alignment: start;
+        HorizontalLayout {
+            height: 38px;
+            spacing: 10px;
+            RoundButton {
+                pal: root.pal;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                Icon { x: 11px; y: 11px; name: "close"; tint: root.pal.text; stroke-w: 1.6px; }
+                clicked => { root.action("outputs-back"); }
+            }
+            Text {
+                text: "Sound output";
+                color: root.pal.text;
+                font-size: 15px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            height: 38px;
+            VolBar {
+                horizontal-stretch: 1;
+                pal: root.pal;
+                level: root.muted ? 0 : root.volume;
+                muted: root.muted;
+                mute => { root.action("mute"); }
+                set(v) => { root.set-volume(v); }
+            }
+        }
+        if root.outs.length == 0: Text {
+            text: "Looking for outputs…";
+            color: root.pal.muted;
+            font-size: 12px;
+        }
+        for d[i] in root.outs: Rectangle {
+            height: 44px;
+            border-radius: 14px;
+            background: d.current ? root.pal.tile-on : od-ta.has-hover ? Ink.fg.with-alpha(0.102) : root.pal.card;
+            animate background { duration: 160ms; }
+            Icon {
+                x: 14px;
+                y: 14px;
+                name: "headphones";
+                tint: d.current ? root.pal.on-tile : root.pal.text;
+                stroke-w: 1.5px;
+            }
+            Text {
+                x: 44px;
+                width: parent.width - 44px - 14px;
+                height: parent.height;
+                text: d.name;
+                color: d.current ? root.pal.on-tile : root.pal.text;
+                font-size: 12.5px;
+                font-weight: 650;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            od-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pick-output(i); } }
+        }
+        Rectangle {
+            height: 34px;
+            border-radius: 12px;
+            background: ss-ta.has-hover ? Ink.fg.with-alpha(0.102) : Ink.fg.with-alpha(0.051);
+            Text { text: "Sound settings"; color: root.pal.text; font-size: 12px; font-weight: 700; }
+            ss-ta := TouchArea { clicked => { root.action("output"); } }
         }
     }
 }
