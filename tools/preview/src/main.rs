@@ -33,7 +33,7 @@ fn solid(w: u32, h: u32, c: [u8; 4]) -> Image {
 }
 
 fn mi(id: &str, label: &str, icon: &str, header: bool, danger: bool, checked: bool) -> MenuItem {
-    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header, danger, checked }
+    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header, danger, checked, image: Default::default(), has_image: false }
 }
 
 fn main() {
@@ -90,8 +90,11 @@ fn main() {
                 "Bb" | "Capy" | "Cauldron" => 0,
                 _ => 1,
             },
+            more: false,
         })
         .collect();
+    let mut apps = apps;
+    apps.push(AppItem { more: true, title: "More apps".into(), ..Default::default() });
     let n_apps = apps.len();
     ui.set_apps(slint::ModelRc::new(slint::VecModel::from(apps)));
     ui.set_has_media(true);

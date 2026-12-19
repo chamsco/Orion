@@ -7,6 +7,7 @@ pub mod lrc;
 pub mod otp;
 pub mod quickevent;
 pub mod layout;
+pub mod appsrank;
 pub mod pill;
 pub mod prompter;
 pub mod theme;

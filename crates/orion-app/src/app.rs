@@ -288,11 +288,14 @@ struct App {
     wp_lib_rev: u64,
     wp_paths: Vec<std::path::PathBuf>,
     wp_added: Arc<Mutex<Option<String>>>,
-    /// When each app (lowercase exe path) was last in front, as a tick count.
-    last_used: HashMap<String, u64>,
+    /// How often and how lately each app was in front; kept between runs.
+    usage: orion_core::appsrank::Usage,
+    usage_dirty: bool,
+    usage_saved: Instant,
+    /// The apps that did not fit on the island, best first (behind the "…").
+    overflow: Vec<(Entry, String, Option<Image>)>,
     /// An app started from the apps island, until its first window shows.
     launching: Option<(String, Instant)>,
-    use_tick: u64,
     tray_icons: Vec<tray::TrayIcon>,
     tray_imgs: HashMap<(isize, u32, u64), Image>,
     cal_rev: u64,
@@ -700,9 +703,11 @@ pub fn run() {
         wp_lib_rev: 0,
         wp_paths: Vec::new(),
         wp_added: Arc::default(),
-        last_used: HashMap::new(),
+        usage: orion_core::appsrank::Usage::load(&usage_path()),
+        usage_dirty: false,
+        usage_saved: Instant::now(),
+        overflow: Vec::new(),
         launching: None,
-        use_tick: 0,
         tray_icons: Vec::new(),
         tray_imgs: HashMap::new(),
         cal_rev: 0,
@@ -1365,7 +1370,7 @@ fn launch(exe: &str) {
 }
 
 fn mi(id: &str, label: &str, icon: &str) -> MenuItem {
-    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header: false, danger: false, checked: false }
+    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header: false, danger: false, checked: false, image: Default::default(), has_image: false }
 }
 
 fn header(label: &str, icon: &str) -> MenuItem {
@@ -1427,6 +1432,35 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
                 0 => {}
                 1 => items.push(MenuItem { danger: true, ..mi("app-close", "Close window", "close") }),
                 _ => items.push(MenuItem { danger: true, ..mi("app-close", "Close all windows", "close") }),
+            }
+        }
+        "more" => {
+            // the apps that did not fit, with their own icons
+            const SHOWN: usize = 14;
+            let total = app.overflow.len();
+            items.push(header(&format!("More apps ({total})"), "grid"));
+            let rows: Vec<(String, bool, Option<Image>, String)> = app
+                .overflow
+                .iter()
+                .take(SHOWN)
+                .map(|(e, name, lnk)| (name.clone(), !e.hwnds.is_empty(), lnk.clone(), e.exe.clone()))
+                .collect();
+            for (k, (name, running, lnk, exe)) in rows.into_iter().enumerate() {
+                let icon = lnk.or_else(|| {
+                    app.icons
+                        .entry(exe.to_lowercase())
+                        .or_insert_with(|| apps::icon_rgba(&exe).map(|i| rgba_image(i.width, i.height, &i.rgba)))
+                        .clone()
+                });
+                items.push(MenuItem {
+                    image: icon.clone().unwrap_or_default(),
+                    has_image: icon.is_some(),
+                    checked: running,
+                    ..mi(&format!("more-{k}"), &name, "grid")
+                });
+            }
+            if total > SHOWN {
+                items.push(MenuItem { header: true, ..mi("", &format!("and {} more, open them from Start", total - SHOWN), "") });
             }
         }
         _ => return,
@@ -1538,6 +1572,17 @@ fn menu_action(app: &mut App, id: &str) {
                     }
                     save_config(app);
                     app.apps_key.clear();
+                }
+            }
+        }
+        other if other.starts_with("more-") => {
+            let Some(k) = other[5..].parse::<usize>().ok() else { return };
+            let Some((e, _, _)) = app.overflow.get(k) else { return };
+            match e.hwnds.first() {
+                Some(&h) => apps::activate(h),
+                None => {
+                    open_entry(e);
+                    app.launching = Some((e.exe.clone(), Instant::now()));
                 }
             }
         }
@@ -3295,6 +3340,10 @@ fn pretty_name(exe: &str, title: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+fn usage_path() -> std::path::PathBuf {
+    orion_platform::state::data_dir().join("apps-usage.json")
+}
+
 fn refresh_apps(app: &mut App) {
     let wins: Vec<OpenApp> = apps::list_windows();
     let fg = game::foreground_exe_name();
@@ -3324,49 +3373,52 @@ fn refresh_apps(app: &mut App) {
         let hidden = &app.cfg.apps.hidden;
         entries.retain(|(e, _, _)| !hidden.iter().any(|h| h.eq_ignore_ascii_case(&file_name_lower(&e.exe))));
     }
-    // Only the most recently used apps fit: remember who is in front, keep
-    // the top `max_shown`, in their usual order.
+    // Remember who is in front (how often, how lately), then give the slots
+    // to open apps first, then pinned ones, the most used first. The rest go
+    // behind the "…". Whoever makes the cut keeps their usual place.
     if let Some(f) = fg.as_deref() {
         if let Some((e, _, _)) = entries.iter().find(|(e, _, _)| file_name_lower(&e.exe) == f) {
-            let k = e.exe.to_lowercase();
-            if app.last_used.get(&k).copied().unwrap_or(0) != app.use_tick {
-                app.use_tick += 1;
-                app.last_used.insert(k, app.use_tick);
+            if app.usage.bump(&e.exe) {
+                app.usage_dirty = true;
             }
         }
     }
-    let max = app.cfg.apps.max_shown as usize;
-    if max > 0 && entries.len() > max {
-        let score = |e: &Entry| -> u64 {
-            let used = app.last_used.get(&e.exe.to_lowercase()).copied().unwrap_or(0);
-            // used apps first, then running ones, then pinned ones
-            used * 4 + if e.hwnds.is_empty() { 0 } else { 2 } + if e.pinned { 1 } else { 0 }
-        };
-        let mut order: Vec<usize> = (0..entries.len()).collect();
-        order.sort_by(|&a, &b| score(&entries[b].0).cmp(&score(&entries[a].0)).then(a.cmp(&b)));
-        let keep: HashSet<usize> = order.into_iter().take(max).collect();
-        let mut i = 0;
-        entries.retain(|_| {
-            let k = keep.contains(&i);
-            i += 1;
-            k
-        });
+    if app.usage_dirty && app.usage_saved.elapsed() > Duration::from_secs(30) {
+        app.usage.save(&usage_path());
+        app.usage_dirty = false;
+        app.usage_saved = Instant::now();
     }
-    let key: Vec<(String, usize, bool)> = entries
+    let max = app.cfg.apps.max_shown as usize;
+    let cands: Vec<orion_core::appsrank::Cand> =
+        entries.iter().map(|(e, _, _)| app.usage.cand(&e.exe, !e.hwnds.is_empty(), e.pinned)).collect();
+    let (shown, over) = orion_core::appsrank::split(&cands, max);
+    let mut slots: Vec<Option<(Entry, String, Option<Image>)>> = entries.into_iter().map(Some).collect();
+    let overflow: Vec<(Entry, String, Option<Image>)> = over.iter().filter_map(|&i| slots[i].take()).collect();
+    let mut entries: Vec<(Entry, String, Option<Image>)> = shown.iter().filter_map(|&i| slots[i].take()).collect();
+    let more_key = if overflow.is_empty() {
+        None
+    } else {
+        let names: Vec<String> = overflow.iter().map(|(e, _, _)| format!("{}:{}", e.exe, e.hwnds.len())).collect();
+        Some((format!("\u{2026}{}", names.join("|")), overflow.len(), false))
+    };
+    let mut key: Vec<(String, usize, bool)> = entries
         .iter()
         .map(|(e, _, _)| (e.exe.clone(), e.hwnds.len(), fg.as_deref() == Some(file_name_lower(&e.exe).as_str())))
         .collect();
+    let n_shown = key.len();
+    key.extend(more_key);
     if key == app.apps_key {
         // Window handles can change without the key changing.
         for ((e, _, _), old) in entries.into_iter().zip(app.entries.iter_mut()) {
             old.hwnds = e.hwnds;
         }
+        app.overflow = overflow;
         if app.launching.is_some() {
             show_launching(app);
         }
         return;
     }
-    let items: Vec<AppItem> = key
+    let mut items: Vec<AppItem> = key
         .iter()
         .zip(&entries)
         .map(|((exe, n, active), (_, name, lnk_icon))| {
@@ -3383,11 +3435,21 @@ fn refresh_apps(app: &mut App) {
                 running: *n > 0,
                 active: *active,
                 windows: *n as i32,
+                more: false,
             }
         })
         .collect();
+    let mut entries = entries;
+    if key.len() > n_shown {
+        items.push(AppItem { more: true, title: SharedString::from("More apps"), ..Default::default() });
+    }
     app.apps_key = key;
-    app.entries = entries.into_iter().map(|(e, _, _)| e).collect();
+    app.entries = entries.drain(..).map(|(e, _, _)| e).collect();
+    if app.entries.len() < items.len() {
+        // the "…" has no app behind it; keeps the indices lined up
+        app.entries.push(Entry { exe: String::new(), hwnds: Vec::new(), pinned: false, target: None });
+    }
+    app.overflow = overflow;
     show_launching(app);
     app.apps_model = items.clone();
     for bar in &app.bars {

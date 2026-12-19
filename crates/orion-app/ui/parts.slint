@@ -16,6 +16,8 @@ export struct AppItem {
     active: bool,
     // open windows of this app (0 = pinned, not running)
     windows: int,
+    // the "…" at the end: the apps that did not fit
+    more: bool,
 }
 
 // An app in the memory card: name, "1.2 GB", share of the biggest.
@@ -70,6 +72,9 @@ export struct MenuItem {
     header: bool,
     danger: bool,
     checked: bool,
+    // an app's own icon (the apps behind the "…")
+    image: image,
+    has-image: bool,
 }
 
 export struct NotifItem {
