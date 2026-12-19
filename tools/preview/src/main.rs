@@ -50,6 +50,9 @@ fn main() {
     window.set_size(slint::PhysicalSize::new(w, h));
 
     let ui = BarWindow::new().unwrap();
+    if std::env::var_os("DOCK").is_some() {
+        ui.global::<Dock>().set_flip(true);
+    }
 
     // liquid joins, rendered as pictures (orion-core liquid.rs)
     {

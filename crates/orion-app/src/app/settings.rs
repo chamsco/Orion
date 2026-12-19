@@ -177,6 +177,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_hide_taskbar(cfg.shell.hide_taskbar);
     ui.set_reserve_top(cfg.shell.reserve_top);
     ui.set_auto_hide(cfg.shell.auto_hide);
+    ui.set_dock_bottom(cfg.shell.dock_bottom);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
     ui.set_admin_helper(cfg.shell.admin_helper);
@@ -245,6 +246,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.shell.hide_taskbar = ui.get_hide_taskbar();
     c.shell.reserve_top = ui.get_reserve_top();
     c.shell.auto_hide = ui.get_auto_hide();
+    c.shell.dock_bottom = ui.get_dock_bottom();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
     c.shell.admin_helper = ui.get_admin_helper();
@@ -648,8 +650,15 @@ pub(super) fn place(app: &App) {
     let w = 900.0f32;
     // centred on the pill, kept on the screen
     let x = (pl + pw / 2.0 - w / 2.0).clamp(8.0, (bar_w - w - 8.0).max(8.0));
-    // a few px under the pill: the bar draws the liquid bridges to it
-    let y = pb + 9.0;
+    // a few px under the pill: the bar draws the liquid bridges to it. Docked
+    // at the bottom, the window sits above the bar instead, with a plain gap.
+    let y = if b.docked {
+        let wh = ui.window().size().height as f32 / ui.window().scale_factor().max(0.1);
+        let bar_h = bw.size().height as f32 / s;
+        (bar_h - pb) - 14.0 - wh
+    } else {
+        pb + 9.0
+    };
     for bar in &app.bars {
         bar.ui.set_set_x(x);
         bar.ui.set_set_y(y);
@@ -662,7 +671,7 @@ pub(super) fn place(app: &App) {
         }
     }
     ui.set_neck_x(pl - x);
-    ui.set_neck_w(pw);
+    ui.set_neck_w(if b.docked { 0.0 } else { pw });
     let p = slint::PhysicalPosition::new(pos.x + (x * s) as i32, pos.y + (y * s) as i32);
     if ui.window().position() != p {
         ui.window().set_position(p);

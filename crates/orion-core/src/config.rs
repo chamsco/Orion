@@ -103,6 +103,9 @@ pub struct ShellConfig {
     /// The bar slips off the top of the screen when the pointer is away and
     /// comes back when it touches the top edge.
     pub auto_hide: bool,
+    /// The bar and everything that opens from it sit at the bottom edge
+    /// of the screen, like the Windows taskbar.
+    pub dock_bottom: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -318,7 +321,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true, auto_hide: false }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true, auto_hide: false, dock_bottom: false }
     }
 }
 impl Default for AppsConfig {

@@ -13,7 +13,7 @@ import "fonts/Figtree-ExtraBold.ttf";
 // Slint owns the geometry and exports each shape's *target* rectangle
 // (`hit-rects`) so Rust can cut the window region (click-through elsewhere).
 
-import { MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
+import { Dock, MemApp, MemSplit, WpItem, SwitchItem, HitRect, AppItem, WinItem, MenuItem, NotifItem, Palette, Motion, Icons, Icon, Glyph, WeatherIcon, WinLogo, Island, IconButton, Card, Chip, Wave, Gear, WifiIcon, Avatar, Ink } from "parts.slint";
 import { QuickSettings, VolBar, OutDev } from "qs.slint";
 import { StartPanel, StartApp, RecentItem } from "start.slint";
 import { HomePanel, TrayCard, WxNow, WxHour, WxDay, StashItem, TodoItem, CalDay, AgendaItem, TrayItem } from "home.slint";
@@ -22,7 +22,7 @@ import { UsagePill, UsagePeek, UsageDay } from "usage.slint";
 import { ChatWindow, ChatTurn, ChatSummary } from "chat.slint";
 import { PrompterWindow, PLine } from "prompter.slint";
 export { MemApp, MemSplit, WpItem, SwitchItem } from "parts.slint";
-export { PrompterWindow, PLine, OutDev, HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, UsageDay, WxNow, WxHour, WxDay }
+export { Dock, PrompterWindow, PLine, OutDev, HitRect, AppItem, WinItem, MenuItem, NotifItem, StartApp, RecentItem, StashItem, TodoItem, CalDay, AgendaItem, SettingsWindow, ChatWindow, ChatTurn, ChatSummary, QuickLinkItem, SetTheme, SetFlash, FindHit, Ink, UsageDay, WxNow, WxHour, WxDay }
 
 export component BarWindow inherits Window {
     no-frame: true;
@@ -52,7 +52,7 @@ export component BarWindow inherits Window {
         card: root.card-c, tile-on: root.tile-on, tile-light: root.tile-light, on-tile: root.on-tile,
         top: root.island-top, mid: root.panel-mid, bottom: root.panel-bottom,
     };
-    property <brush> panel-bg: @linear-gradient(180deg, root.island-top 0%, root.panel-mid 62%, root.panel-bottom 100%);
+    property <brush> panel-bg: (Dock.flip ? @linear-gradient(0deg, root.island-top 0%, root.panel-mid 62%, root.panel-bottom 100%) : @linear-gradient(180deg, root.island-top 0%, root.panel-mid 62%, root.panel-bottom 100%));
     out property <color> orange: #ffad4a;
     out property <color> danger: #ff7a7a;
 
@@ -610,7 +610,7 @@ export component BarWindow inherits Window {
     out property <int> wins-cols: min(4, max(1, root.wins-n));
     property <int> wins-rows: max(1, ceil(root.wins-n / 4));
     property <length> wins-w-t: root.wins-pad * 2 + root.wins-cols * root.card-w + (root.wins-cols - 1) * root.card-gap;
-    property <length> wins-h-t: root.wins-pad * 2 + root.wins-rows * (root.card-title + root.thumb-h) + (root.wins-rows - 1) * root.card-gap;
+    out property <length> wins-h-t: root.wins-pad * 2 + root.wins-rows * (root.card-title + root.thumb-h) + (root.wins-rows - 1) * root.card-gap;
     property <length> wins-cx-t: root.apps-x-t + root.apps-pad + (root.peek-app + 1) * root.cell + root.cell / 2;
     out property <length> wins-x-t: clamp(root.wins-cx-t - root.wins-w-t / 2, 8px, root.width - root.wins-w-t - 8px);
     out property <length> wins-y-t: root.top + root.ih + root.jg2;
@@ -632,7 +632,7 @@ export component BarWindow inherits Window {
         { x: root.switch-x-t, y: root.switch-y-t - 12px, w: root.switch-open ? root.switch-w : 0px, h: root.switch-h + 12px, r: 24px },
         { x: status.x + status.width - 6px, y: root.top + 7px, w: root.join-k > 0.001 && root.status-visible && pill.x - status.x - status.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
         { x: pill.x + pill.width - 6px, y: root.top + 7px, w: root.join-k > 0.001 && !root.pill-open && !root.start-open && apps.x - pill.x - pill.width < root.reach * 1px ? root.touch-gap + 12px : 0px, h: 16px, r: 0px },
-        { x: root.set-x, y: root.top + root.ih - 3px, w: root.settings-open ? root.set-w : 0px, h: root.set-y - root.top - root.ih + 8px, r: 0px },
+        { x: root.set-x, y: root.top + root.ih - 3px, w: root.settings-open && !Dock.flip ? root.set-w : 0px, h: root.set-y - root.top - root.ih + 8px, r: 0px },
         { x: root.st-card-x-t, y: root.top + root.ih - 4px, w: root.st-shown ? root.st-card-w : 0px, h: root.st-card-h + 4px + root.jg, r: 20px },
     ];
     // wallpaper pill and its card
@@ -1002,6 +1002,25 @@ export component BarWindow inherits Window {
     }
 
     // a right-click menu hangs from its island (drawn first: islands cover its top)
+    property <float> reach: 26;
+    property <float> join-k: root.touching ? 1 : 0;
+    animate join-k { duration: 800ms; easing: cubic-bezier(0.25, 1, 0.4, 1); }
+    pure callback join-image(float, float, float, float, float, float, float, float, float, float, float, float, color, color) -> image;
+    property <int> pk: (root.wins-open && root.wins-n > 0) ? 5 : root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : (root.u-card == 1 && root.u-shown) ? 4 : 0;
+    property <int> pk-last: 1;
+    changed pk => {
+        if (root.pk > 0) {
+            root.pk-last = root.pk;
+        }
+    }
+
+    // bottom dock: every visual child lives in this layer, which is turned upside
+    // down (about its middle) when the bar sits at the bottom; panels turn their
+    // own contents back so text and lists read the right way up
+    flip-layer := Rectangle {
+        width: parent.width;
+        height: parent.height;
+        transform-scale-y: Dock.flip ? -100% : 100%;
     for j in root.isl: Path {
         x: 0;
         y: 0;
@@ -1053,14 +1072,10 @@ export component BarWindow inherits Window {
     // Separate at rest. When the pill moves or grows to within a few px of
     // a neighbour, a slim liquid waist joins them (Charles's rule).
     // further apart than this (the pill sliding away), they let go
-    property <float> reach: 26;
     // the necks grow in over 800ms when Settings or Alt+Tab opens, and let go
-    property <float> join-k: root.touching ? 1 : 0;
-    animate join-k { duration: 800ms; easing: cubic-bezier(0.25, 1, 0.4, 1); }
     // the joins, drawn as pictures in Rust (orion-core liquid.rs) so the
     // neck is blurred for real: gooey drops melting into the island ends,
     // soft edge only where the islands meet (Charles's pick "D")
-    pure callback join-image(float, float, float, float, float, float, float, float, float, float, float, float, color, color) -> image;
     for n in [
         { a: (status.x + status.width) / 1px, b: pill.x / 1px, on: root.status-visible && status.width > 40px, at: status.y / 1px, ah: status.height / 1px, bt: pill.y / 1px, bh: pill.height / 1px },
         { a: (pill.x + pill.width) / 1px, b: apps.x / 1px, on: apps.width > 40px, at: pill.y / 1px, ah: pill.height / 1px, bt: apps.y / 1px, bh: root.ih / 1px },
@@ -1387,6 +1402,7 @@ export component BarWindow inherits Window {
     }
     // ---- Alt+Tab: hangs from the pill ----
     switch-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         x: root.switch-x-t;
         y: root.switch-y-t;
         width: root.switch-w;
@@ -1395,7 +1411,7 @@ export component BarWindow inherits Window {
         visible: self.opacity > 0.01;
         border-radius: 24px;
         clip: true;
-        background: @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 40%, root.panel-bottom 100%);
+        background: (Dock.flip ? @linear-gradient(0deg, root.island-bottom 0%, root.panel-mid 40%, root.panel-bottom 100%) : @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 40%, root.panel-bottom 100%));
         animate height { duration: 350ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate opacity { duration: 140ms; }
         // the selection: one lit frame that glides after the pointer or the
@@ -1548,13 +1564,6 @@ export component BarWindow inherits Window {
     // Moving from the date/time island to the memory island (or the
     // wallpaper pill) slides and reshapes the same card instead of stacking
     // a second one; the contents cross-fade.
-    property <int> pk: (root.wins-open && root.wins-n > 0) ? 5 : root.st-shown ? 1 : (root.mem-card == 1 && root.mem-shown) ? 2 : (root.wp-card == 1 && root.wp-shown) ? 3 : (root.u-card == 1 && root.u-shown) ? 4 : 0;
-    property <int> pk-last: 1;
-    changed pk => {
-        if (root.pk > 0) {
-            root.pk-last = root.pk;
-        }
-    }
     peek-bg := Rectangle {
         x: root.pk-last == 5 ? root.wins-x-t : root.pk-last == 1 ? root.st-card-x-t : root.pk-last == 2 ? root.mem-card-x-t : root.pk-last == 4 ? root.u-card-x-t : root.wp-card-x-t;
         y: root.pk-last == 5 ? root.wins-y-t : root.top + root.ih + root.jg;
@@ -1594,6 +1603,7 @@ export component BarWindow inherits Window {
         visible: false;
     }
     st-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         x: root.st-card-x-t;
         y: root.top + root.ih + root.jg;
         width: root.st-card-w;
@@ -1665,6 +1675,7 @@ export component BarWindow inherits Window {
 
     // ================= memory card (joined to the memory island) =================
     mem-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         property <bool> shown: root.mem-card > 0 && root.mem-shown;
         x: mem.x + mem.width / 2 - root.mem-card-w / 2 < 8px ? 8px : mem.x + mem.width / 2 - root.mem-card-w / 2;
         y: root.top + root.ih + root.jg + root.mem-pinch * 10px;
@@ -1673,7 +1684,7 @@ export component BarWindow inherits Window {
         opacity: self.shown ? 1 : 0;
         border-radius: 20px;
         clip: true;
-        background: root.mem-card == 2 ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : transparent;
+        background: root.mem-card == 2 ? (Dock.flip ? @linear-gradient(0deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%)) : transparent;
         animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate opacity { duration: 150ms; }
         mem-card-ta := TouchArea {
@@ -1991,6 +2002,7 @@ export component BarWindow inherits Window {
         }
     }
     u-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         x: root.u-card-x-t;
         y: root.top + root.ih + root.jg;
         width: root.u-card-w;
@@ -2016,6 +2028,7 @@ export component BarWindow inherits Window {
         }
     }
     wp-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         property <bool> shown: root.wp-card > 0 && root.wp-shown;
         x: root.wp-card-x-t;
         y: root.top + root.ih + root.jg + root.wp-pinch * 10px;
@@ -2024,7 +2037,7 @@ export component BarWindow inherits Window {
         opacity: self.shown ? 1 : 0;
         border-radius: 20px;
         clip: true;
-        background: root.wp-card == 2 ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : transparent;
+        background: root.wp-card == 2 ? (Dock.flip ? @linear-gradient(0deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%) : @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 55%, root.panel-bottom 100%)) : transparent;
         animate x, width { duration: 380ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate height { duration: 400ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate opacity { duration: 150ms; }
@@ -2141,6 +2154,7 @@ export component BarWindow inherits Window {
 
     // App cells sit outside the island path so magnified icons can drop into the bulge.
     start-cell := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         property <length> s: root.mag-i == 0 || root.start-open ? 21px : root.mag-i == 1 ? 18px : 16px;
         x: apps.x + root.apps-pad;
         opacity: clamp((root.grow1 - 0.55) / 0.45, 0, 1);
@@ -2178,6 +2192,7 @@ export component BarWindow inherits Window {
     }
 
     for app[i] in root.apps: app-cell := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         property <int> d: root.mag-i < 0 ? 99 : abs(root.mag-i - (i + 1));
         property <length> s: self.d == 0 ? 27px : self.d == 1 ? 22px : 20px;
         x: apps.x + root.apps-pad + (i + 1) * root.cell;
@@ -2209,7 +2224,7 @@ export component BarWindow inherits Window {
                 width: app-cell.s;
                 height: app-cell.s;
                 x: (parent.width - self.width) / 2;
-                y: (app-cell.d == 0 ? 19px : root.ih / 2) - self.height / 2;
+                y: (app-cell.d == 0 ? (Dock.flip ? root.ih - 19px : 19px) : root.ih / 2) - self.height / 2;
                 image-fit: contain;
                 animate width, height, y { duration: 320ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
             }
@@ -2266,6 +2281,7 @@ export component BarWindow inherits Window {
 
     // tooltip under the bulge
     Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         x: apps.x + apps.bump-c * 1px - self.width / 2;
         y: root.top + 47px;
         width: root.tip-w;
@@ -2287,6 +2303,7 @@ export component BarWindow inherits Window {
 
     // ================= window peek: the windows of the app under the pointer =================
     wins-panel := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         property <bool> shown: root.wins-open && root.wins-n > 0;
         x: root.wins-x-t;
         y: root.wins-y-t;
@@ -2410,6 +2427,7 @@ export component BarWindow inherits Window {
 
     // ================= the pill =================
     pill := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         width: root.boot-ph >= 3 ? root.pill-w-t : root.boot-ph == 2 ? 132px : root.ph;
         height: root.pill-h-t;
         x: (root.width - self.width) / 2 + root.shift;
@@ -3025,11 +3043,12 @@ export component BarWindow inherits Window {
         viewbox-height: self.height / 1px;
         commands: root.join-path(j.x / 1px, j.w / 1px, j.b / 1px, root.set-x / 1px, root.set-y / 1px, root.set-w / 1px, 600, 0);
         fill: root.join-brush(j.b / 1px, root.set-y / 1px);
-        visible: root.settings-open;
+        visible: root.settings-open && !Dock.flip;
     }
 
     // ================= context menu =================
     menu := Rectangle {
+        transform-scale-y: Dock.flip ? -100% : 100%;
         x: root.menu-x-e;
         y: root.menu-y-e;
         width: root.menu-w;
@@ -3037,7 +3056,7 @@ export component BarWindow inherits Window {
         visible: root.menu-open;
         border-radius: 16px;
         background: root.menu-joined
-            ? @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 100%)
+            ? (Dock.flip ? @linear-gradient(0deg, root.island-bottom 0%, root.panel-mid 100%) : @linear-gradient(180deg, root.island-bottom 0%, root.panel-mid 100%))
             : @linear-gradient(180deg, #1d1519 0%, #141013 100%);
         border-width: root.menu-joined ? 0px : 1px;
         border-color: Ink.fg.with-alpha(0.078);
@@ -3099,5 +3118,6 @@ export component BarWindow inherits Window {
                 }
             }
         }
+    }
     }
 }

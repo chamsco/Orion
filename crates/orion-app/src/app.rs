@@ -78,6 +78,8 @@ struct Bar {
     kb_on: bool,
     start_focused: bool,
     /// Auto-hide: the bar is slid away; since when the pointer has been off it.
+    /// The bar sits at the bottom edge (flipped layer, mirrored geometry).
+    docked: bool,
     hidden: bool,
     away_since: Option<Instant>,
     /// How far the bar has slid away (0 in view, 1 gone) and the slide in
@@ -829,6 +831,7 @@ fn apply_theme(ui: &BarWindow, t: &Theme) {
 }
 
 fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
+    ui.global::<Dock>().set_flip(cfg.shell.dock_bottom);
     ui.set_liquid(cfg.appearance.liquid);
     ui.set_lyrics_follow(cfg.panel.lyrics_follow);
     ui.set_timer_presets(slint::ModelRc::new(slint::VecModel::from(
@@ -1357,6 +1360,7 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         thumbs: Thumbs::default(),
         kb_on: false,
         start_focused: false,
+        docked: false,
         hidden: false,
         away_since: None,
         hide_k: 0.0,
@@ -1635,18 +1639,26 @@ fn sync_monitors(shared: &Shared) {
     }
     let reserve = app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide;
     let game = app.game;
+    let dock = app.cfg.shell.dock_bottom;
     for bar in &mut app.bars {
-        prepare_bar(bar, reserve, game);
+        prepare_bar(bar, reserve, game, dock);
     }
 }
 
 /// Idempotent: finds the HWND once it exists, styles it, places it over the
 /// top of its monitor and reserves the strip. Never re-sends unchanged state.
-fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
+fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool, dock: bool) {
     let scale = bar.ui.window().scale_factor();
     bar.scale = if scale > 0.0 { scale } else { bar.mon.scale };
     let h_logical = overlay_height(bar.mon.h as f32 / bar.scale);
-    bar.rect = (bar.mon.x, bar.mon.y, bar.mon.w, (h_logical * bar.scale).round() as i32);
+    let h_phys = (h_logical * bar.scale).round() as i32;
+    if bar.docked != dock {
+        bar.docked = dock;
+        bar.planner.reset();
+    }
+    // docked: the overlay hangs from the bottom edge of the monitor
+    let y_top = if dock { bar.mon.y + bar.mon.h - h_phys } else { bar.mon.y };
+    bar.rect = (bar.mon.x, y_top, bar.mon.w, h_phys);
     let (x, y, w, h) = bar.rect;
     if bar.hwnd.is_none() {
         bar.hwnd = hwnd_of(&bar.ui);
@@ -1672,7 +1684,12 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
             bar.appbar = AppBar::new();
         }
         if let Some(ab) = bar.appbar.as_mut() {
-            ab.reserve_top(x, y, w, (RESERVE_H * bar.scale).round() as i32);
+            let strip = (RESERVE_H * bar.scale).round() as i32;
+            if dock {
+                ab.reserve_edge(bar.mon.x, bar.mon.y + bar.mon.h - strip, w, strip, true);
+            } else {
+                ab.reserve_edge(x, y, w, strip, false);
+            }
         }
     } else if let Some(mut ab) = bar.appbar.take() {
         ab.release();
@@ -1693,7 +1710,7 @@ fn auto_hide_step(bar: &mut Bar, on: bool, now: Instant) {
         let (cx, cy) = user::cursor();
         let on_mon = cx >= bar.mon.x && cx < bar.mon.x + bar.mon.w && cy >= bar.mon.y && cy < bar.mon.y + bar.mon.h;
         let (lx, ly) = ((cx - bar.rect.0) as f32 / bar.scale, (cy - bar.rect.1) as f32 / bar.scale);
-        let at_edge = on_mon && cy <= bar.mon.y + 1;
+        let at_edge = on_mon && if bar.docked { cy >= bar.mon.y + bar.mon.h - 2 } else { cy <= bar.mon.y + 1 };
         // over the islands or the band they sit in
         let (mut x0, mut x1) = (f32::MAX, f32::MIN);
         let mut bottom = 0.0f32;
@@ -1727,7 +1744,8 @@ fn auto_hide_step(bar: &mut Bar, on: bool, now: Instant) {
         }
         if let (Some(s), Some(h)) = (bar.strip.as_mut(), bar.hwnd) {
             let hgt = (RESERVE_H * bar.scale).round() as i32;
-            s.slide(bar.rect.1 - (hgt as f32 * bar.hide_k) as i32, Some(h));
+            let off = (hgt as f32 * bar.hide_k) as i32;
+            s.slide(if bar.docked { bar.rect.1 + bar.rect.3 - hgt + off } else { bar.rect.1 - off }, Some(h));
         }
     }
 }
@@ -1796,6 +1814,7 @@ fn tick_region(shared: &Shared) {
     let Ok(mut app) = shared.try_borrow_mut() else { return };
     let app = &mut *app;
     let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+    let dock = app.cfg.shell.dock_bottom;
     let auto_hide = app.cfg.shell.auto_hide && !game;
     let now = Instant::now();
     // the sung part of the lyric line, every frame (only with Follow along:
@@ -1821,14 +1840,20 @@ fn tick_region(shared: &Shared) {
     }
     for bar in &mut app.bars {
         if bar.hwnd.is_none() {
-            prepare_bar(bar, reserve, game);
+            prepare_bar(bar, reserve, game, dock);
             continue;
         }
+        let win_h = bar.rect.3 as f32 / bar.scale;
         let rects: Vec<Hit> = bar
             .ui
             .get_hit_rects()
             .iter()
-            .map(|r| Hit { x: r.x, y: r.y, w: r.w, h: r.h, r: r.r })
+            .map(|r| {
+                // docked: the UI is drawn upside down, so its rectangles are
+                // mirrored about the middle of the window
+                let y = if bar.docked { win_h - r.y - r.h } else { r.y };
+                Hit { x: r.x, y, w: r.w, h: r.h, r: r.r }
+            })
             .collect();
         if let (Some(region), Some(h)) = (bar.planner.update(&rects, now), bar.hwnd) {
             overlay::set_region(h, &region, bar.scale);
@@ -1900,8 +1925,8 @@ fn tick_region(shared: &Shared) {
     if down && !app.mouse_was_down {
         let (cx, cy) = user::cursor();
         let inside = app.bars.iter().any(|b| {
-            let lx = (cx - b.mon.x) as f32 / b.scale;
-            let ly = (cy - b.mon.y) as f32 / b.scale;
+            let lx = (cx - b.rect.0) as f32 / b.scale;
+            let ly = (cy - b.rect.1) as f32 / b.scale;
             b.hits.iter().any(|r| !r.is_empty() && lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h)
         });
         if !inside {
@@ -3275,7 +3300,8 @@ fn apply_new_config(app: &mut App, new: Config) {
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
     }
-    let reserve_changed = (new.shell.reserve_top && !new.shell.auto_hide) != (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide);
+    let reserve_changed = (new.shell.reserve_top && !new.shell.auto_hide) != (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide)
+        || new.shell.dock_bottom != app.cfg.shell.dock_bottom;
     if new.calendar != app.cfg.calendar {
         app.calendar.lock().unwrap().links = new.calendar.links.clone();
         app.agenda_key.0 = u64::MAX;
@@ -3287,8 +3313,9 @@ fn apply_new_config(app: &mut App, new: Config) {
     }
     if reserve_changed {
         let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+        let dock = app.cfg.shell.dock_bottom;
         for bar in &mut app.bars {
-            prepare_bar(bar, reserve, game);
+            prepare_bar(bar, reserve, game, dock);
         }
     }
     update_winkey(app);
@@ -3676,6 +3703,9 @@ fn sync_thumbs(bar: &mut Bar) {
             return;
         }
         let (x0, y0) = (ui.get_switch_x_t(), ui.get_switch_y_t());
+        let win_h = bar.rect.3 as f32 / bar.scale;
+        // docked: the card sits mirrored in the window, its contents upright
+        let dock_dy = if bar.docked { win_h - (y0 + ui.get_switch_h()) - y0 } else { 0.0 };
         let cols = ui.get_switch_cols().max(1) as usize;
         let (cw, th, gap, pad) = (ui.get_sw_card(), ui.get_sw_thumb(), ui.get_sw_gap(), ui.get_sw_pad());
         let ch = th + 46.0;
@@ -3690,7 +3720,7 @@ fn sync_thumbs(bar: &mut Bar) {
                 let x = x0 + pad + c * (cw + gap) + 6.0;
                 // a strip at the top of each card stays clear for the number
                 // and the close button (the live preview always draws on top)
-                let y = y0 + pad + r * (ch + gap) + 30.0;
+                let y = y0 + pad + r * (ch + gap) + 30.0 + dock_dy;
                 let (w, hh) = (cw - 12.0, th - 36.0);
                 (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
             })
@@ -3703,6 +3733,8 @@ fn sync_thumbs(bar: &mut Bar) {
         return;
     }
     let (x0, y0) = (ui.get_wins_x_t(), ui.get_wins_y_t());
+    let win_h = bar.rect.3 as f32 / bar.scale;
+    let dock_dy = if bar.docked { win_h - (y0 + ui.get_wins_h_t()) - y0 } else { 0.0 };
     let cols = ui.get_wins_cols().max(1) as usize;
     let s = bar.scale;
     let wanted: Vec<(RawHwnd, (i32, i32, i32, i32))> = bar
@@ -3712,7 +3744,7 @@ fn sync_thumbs(bar: &mut Bar) {
         .map(|(k, &(h, _))| {
             let (c, r) = ((k % cols) as f32, (k / cols) as f32);
             let x = x0 + WINS_PAD + c * (CARD_W + CARD_GAP) + 4.0 + 6.0;
-            let y = y0 + WINS_PAD + r * (CARD_TITLE + THUMB_H + CARD_GAP) + CARD_TITLE + 6.0;
+            let y = y0 + WINS_PAD + r * (CARD_TITLE + THUMB_H + CARD_GAP) + CARD_TITLE + 6.0 + dock_dy;
             let (w, hh) = (CARD_W - 8.0 - 12.0, THUMB_H - 4.0 - 12.0);
             (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
         })
@@ -4163,7 +4195,8 @@ fn rebuild_theme(app: &mut App) {
 /// own scale and made everything jump (v12).
 fn apply_size(app: &mut App) {
     let f = app.cfg.appearance.size_factor();
-    let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+    let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+    let dock = app.cfg.shell.dock_bottom;
     if (f - app.size_applied).abs() > 0.001 {
         app.size_applied = f;
         app.size_win = (false, false);
@@ -4171,7 +4204,7 @@ fn apply_size(app: &mut App) {
             let want = bar.mon.scale * f;
             if (bar.ui.window().scale_factor() - want).abs() > 0.001 {
                 bar.ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
-                prepare_bar(bar, reserve, game);
+                prepare_bar(bar, reserve, game, dock);
                 bar.planner.reset();
             }
         }
@@ -4241,7 +4274,8 @@ fn apply_glass(app: &mut App) {
             }
         }
         let hgt = (RESERVE_H * bar.scale).round() as i32;
-        let ys = y - (hgt as f32 * bar.hide_k) as i32;
+        let off = (hgt as f32 * bar.hide_k) as i32;
+        let ys = if bar.docked { y + bh - hgt + off } else { y - off };
         if strip_on {
             match bar.strip.as_mut() {
                 Some(s) => s.update(x, ys, w, hgt, strip_tint, Some(h)),

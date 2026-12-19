@@ -358,6 +358,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> hide-taskbar;
     in-out property <bool> reserve-top;
     in-out property <bool> auto-hide;
+    in-out property <bool> dock-bottom;
     in-out property <bool> orion-start;
     in-out property <bool> alt-tab;
     in-out property <bool> admin-helper;
@@ -1737,6 +1738,15 @@ export component SettingsWindow inherits Window {
                         help: "Maximised windows start under the islands instead of behind them.";
                         Toggle {
                             on <=> root.reserve-top;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Bar at the bottom";
+                        help: "The bar and everything that opens from it sit at the bottom edge of the screen, like the Windows taskbar.";
+                        Toggle {
+                            on <=> root.dock-bottom;
                             toggled => { root.changed(); }
                         }
                     }
