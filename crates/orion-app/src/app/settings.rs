@@ -21,7 +21,7 @@ const PAGE_WORDS: [&str; 14] = [
     "privacy online data weather calendar ical updates github search stash clear",
     "shortcuts keys keyboard windows key win alt tab esc escape right-click hover click drag volume",
     "ai chat claude chatgpt anthropic openai api key gpt assistant",
-    "widgets pills gallery processor cpu clocks crypto coins news",
+    "widgets teleprompter prompter script read speech voice pills gallery processor cpu clocks crypto coins news",
     "sound music volume pop-up osd keys hide lyrics synced lrclib now playing media song follow along word",
     "windows taskbar hide replace reserve maximised orion start key win alt tab switcher",
 ];
@@ -176,6 +176,8 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_name(cfg.appearance.name.clone().into());
     ui.set_hide_taskbar(cfg.shell.hide_taskbar);
     ui.set_reserve_top(cfg.shell.reserve_top);
+    ui.set_auto_hide(cfg.shell.auto_hide);
+    ui.set_dock_bottom(cfg.shell.dock_bottom);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
     ui.set_admin_helper(cfg.shell.admin_helper);
@@ -209,6 +211,8 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_wp_tint(if !a.wallpaper_colors { 0 } else if a.tint == "rich" { 2 } else { 1 });
     ui.set_glass(a.frosted);
     ui.set_liquid(a.liquid);
+    ui.set_prompter_lang(match cfg.widgets.prompter_language.as_str() { "en-US" => 1, "fr-FR" => 2, _ => 0 });
+    ui.set_prompter_hotkeys(cfg.widgets.prompter_hotkeys);
     ui.set_w_usage(cfg.widgets.claude_usage);
     ui.set_w_sample(cfg.widgets.sample);
     usage_state(ui);
@@ -241,6 +245,8 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.appearance.name = ui.get_name().trim().to_string();
     c.shell.hide_taskbar = ui.get_hide_taskbar();
     c.shell.reserve_top = ui.get_reserve_top();
+    c.shell.auto_hide = ui.get_auto_hide();
+    c.shell.dock_bottom = ui.get_dock_bottom();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
     c.shell.admin_helper = ui.get_admin_helper();
@@ -270,6 +276,8 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     }
     c.appearance.frosted = ui.get_glass();
     c.appearance.liquid = ui.get_liquid();
+    c.widgets.prompter_language = ["", "en-US", "fr-FR"][ui.get_prompter_lang().clamp(0, 2) as usize].into();
+    c.widgets.prompter_hotkeys = ui.get_prompter_hotkeys();
     c.widgets.claude_usage = ui.get_w_usage();
     c.widgets.sample = ui.get_w_sample();
     c.appearance.island_color = if ui.get_glass_bar() == 0 { "main".into() } else { "behind".into() };
@@ -470,6 +478,10 @@ fn open_now(app: &mut App, page: i32) {
             });
         });
         let w = me.clone();
+        let wp = me.clone();
+        ui.on_open_prompter(move || {
+            with_app(&wp, |app| prompter::open(app));
+        });
         ui.on_stash_clear(move || {
             with_app(&w, |app| app.stash.send(stash::Command::Clear));
         });
@@ -638,8 +650,15 @@ pub(super) fn place(app: &App) {
     let w = 900.0f32;
     // centred on the pill, kept on the screen
     let x = (pl + pw / 2.0 - w / 2.0).clamp(8.0, (bar_w - w - 8.0).max(8.0));
-    // a few px under the pill: the bar draws the liquid bridges to it
-    let y = pb + 9.0;
+    // a few px under the pill: the bar draws the liquid bridges to it. Docked
+    // at the bottom, the window sits above the bar instead, with a plain gap.
+    let y = if b.docked {
+        let wh = ui.window().size().height as f32 / ui.window().scale_factor().max(0.1);
+        let bar_h = bw.size().height as f32 / s;
+        (bar_h - pb) - 14.0 - wh
+    } else {
+        pb + 9.0
+    };
     for bar in &app.bars {
         bar.ui.set_set_x(x);
         bar.ui.set_set_y(y);
@@ -652,7 +671,7 @@ pub(super) fn place(app: &App) {
         }
     }
     ui.set_neck_x(pl - x);
-    ui.set_neck_w(pw);
+    ui.set_neck_w(if b.docked { 0.0 } else { pw });
     let p = slint::PhysicalPosition::new(pos.x + (x * s) as i32, pos.y + (y * s) as i32);
     if ui.window().position() != p {
         ui.window().set_position(p);

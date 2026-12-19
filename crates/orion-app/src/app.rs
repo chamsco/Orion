@@ -29,6 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 slint::include_modules!();
 
 mod chat;
+mod prompter;
 mod settings;
 
 const WALLPAPER_EVERY: Duration = Duration::from_secs(60);
@@ -76,6 +77,15 @@ struct Bar {
     /// it has had focus since; the window to give focus back to.
     kb_on: bool,
     start_focused: bool,
+    /// Auto-hide: the bar is slid away; since when the pointer has been off it.
+    /// The bar sits at the bottom edge (flipped layer, mirrored geometry).
+    docked: bool,
+    hidden: bool,
+    away_since: Option<Instant>,
+    /// How far the bar has slid away (0 in view, 1 gone) and the slide in
+    /// progress (start, from, to); the frosted strip follows it.
+    hide_k: f32,
+    hide_anim: Option<(Instant, f32, f32)>,
     prev_fg: Option<RawHwnd>,
     /// A window shown in front while its card in the window peek is hovered.
     looking: Option<apps::Shown>,
@@ -264,6 +274,7 @@ struct App {
     start_results: Vec<String>,
     settings: Option<SettingsWindow>,
     chat: chat::ChatState,
+    prompter: prompter::PrompterState,
     procmem: procmem::Handle,
     procmem_rev: u64,
     calendar: calendar::Handle,
@@ -283,11 +294,14 @@ struct App {
     wp_lib_rev: u64,
     wp_paths: Vec<std::path::PathBuf>,
     wp_added: Arc<Mutex<Option<String>>>,
-    /// When each app (lowercase exe path) was last in front, as a tick count.
-    last_used: HashMap<String, u64>,
+    /// How often and how lately each app was in front; kept between runs.
+    usage: orion_core::appsrank::Usage,
+    usage_dirty: bool,
+    usage_saved: Instant,
+    /// The apps that did not fit on the island, best first (behind the "…").
+    overflow: Vec<(Entry, String, Option<Image>)>,
     /// An app started from the apps island, until its first window shows.
     launching: Option<(String, Instant)>,
-    use_tick: u64,
     tray_icons: Vec<tray::TrayIcon>,
     tray_imgs: HashMap<(isize, u32, u64), Image>,
     cal_rev: u64,
@@ -676,6 +690,7 @@ pub fn run() {
         start_results: Vec::new(),
         settings: None,
         chat: Default::default(),
+        prompter: Default::default(),
         procmem: procmem::spawn(),
         procmem_rev: 0,
         calendar: cal_handle,
@@ -694,9 +709,11 @@ pub fn run() {
         wp_lib_rev: 0,
         wp_paths: Vec::new(),
         wp_added: Arc::default(),
-        last_used: HashMap::new(),
+        usage: orion_core::appsrank::Usage::load(&usage_path()),
+        usage_dirty: false,
+        usage_saved: Instant::now(),
+        overflow: Vec::new(),
         launching: None,
-        use_tick: 0,
         tray_icons: Vec::new(),
         tray_imgs: HashMap::new(),
         cal_rev: 0,
@@ -720,6 +737,7 @@ pub fn run() {
     }));
     settings::init(&app);
     chat::init(&app);
+    prompter::init(&app);
     load_wallpapers(&app.borrow(), false);
 
     sync_monitors(&app);
@@ -813,6 +831,7 @@ fn apply_theme(ui: &BarWindow, t: &Theme) {
 }
 
 fn apply_config_to_ui(ui: &BarWindow, cfg: &Config) {
+    ui.global::<Dock>().set_flip(cfg.shell.dock_bottom);
     ui.set_liquid(cfg.appearance.liquid);
     ui.set_lyrics_follow(cfg.panel.lyrics_follow);
     ui.set_timer_presets(slint::ModelRc::new(slint::VecModel::from(
@@ -1341,6 +1360,11 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         thumbs: Thumbs::default(),
         kb_on: false,
         start_focused: false,
+        docked: false,
+        hidden: false,
+        away_since: None,
+        hide_k: 0.0,
+        hide_anim: None,
         prev_fg: None,
         looking: None,
         strip: None,
@@ -1356,7 +1380,7 @@ fn launch(exe: &str) {
 }
 
 fn mi(id: &str, label: &str, icon: &str) -> MenuItem {
-    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header: false, danger: false, checked: false }
+    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header: false, danger: false, checked: false, image: Default::default(), has_image: false }
 }
 
 fn header(label: &str, icon: &str) -> MenuItem {
@@ -1370,6 +1394,7 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
             items.push(mi("settings", "Orion settings", "settings"));
             items.push(MenuItem { checked: app.cfg.panel.do_not_disturb, ..mi("dnd", "Do not disturb", "moon") });
             items.push(mi("passthrough", "Hide for 8 seconds", "eye-off"));
+            items.push(mi("prompter", "Teleprompter", "text"));
             let tb = if taskbar::is_hidden() { "Show Windows taskbar" } else { "Hide Windows taskbar" };
             items.push(mi("taskbar", tb, "taskbar"));
             if !app.cfg.appearance.show_memory {
@@ -1417,6 +1442,35 @@ fn open_menu(app: &mut App, ui: &BarWindow, target: &str, index: i32, x: f32, y:
                 0 => {}
                 1 => items.push(MenuItem { danger: true, ..mi("app-close", "Close window", "close") }),
                 _ => items.push(MenuItem { danger: true, ..mi("app-close", "Close all windows", "close") }),
+            }
+        }
+        "more" => {
+            // the apps that did not fit, with their own icons
+            const SHOWN: usize = 14;
+            let total = app.overflow.len();
+            items.push(header(&format!("More apps ({total})"), "grid"));
+            let rows: Vec<(String, bool, Option<Image>, String)> = app
+                .overflow
+                .iter()
+                .take(SHOWN)
+                .map(|(e, name, lnk)| (name.clone(), !e.hwnds.is_empty(), lnk.clone(), e.exe.clone()))
+                .collect();
+            for (k, (name, running, lnk, exe)) in rows.into_iter().enumerate() {
+                let icon = lnk.or_else(|| {
+                    app.icons
+                        .entry(exe.to_lowercase())
+                        .or_insert_with(|| apps::icon_rgba(&exe).map(|i| rgba_image(i.width, i.height, &i.rgba)))
+                        .clone()
+                });
+                items.push(MenuItem {
+                    image: icon.clone().unwrap_or_default(),
+                    has_image: icon.is_some(),
+                    checked: running,
+                    ..mi(&format!("more-{k}"), &name, "grid")
+                });
+            }
+            if total > SHOWN {
+                items.push(MenuItem { header: true, ..mi("", &format!("and {} more, open them from Start", total - SHOWN), "") });
             }
         }
         _ => return,
@@ -1478,6 +1532,7 @@ fn menu_action(app: &mut App, id: &str) {
             save_config(app);
         }
         "taskmgr" => user::open("taskmgr.exe", None),
+        "prompter" => prompter::toggle(app),
         "hide-memory" | "show-memory" => {
             app.cfg.appearance.show_memory = id == "show-memory";
             save_config(app);
@@ -1530,6 +1585,17 @@ fn menu_action(app: &mut App, id: &str) {
                 }
             }
         }
+        other if other.starts_with("more-") => {
+            let Some(k) = other[5..].parse::<usize>().ok() else { return };
+            let Some((e, _, _)) = app.overflow.get(k) else { return };
+            match e.hwnds.first() {
+                Some(&h) => apps::activate(h),
+                None => {
+                    open_entry(e);
+                    app.launching = Some((e.exe.clone(), Instant::now()));
+                }
+            }
+        }
         other => tracing::debug!("menu action {other}"),
     }
 }
@@ -1571,20 +1637,28 @@ fn sync_monitors(shared: &Shared) {
             let _ = b.ui.hide();
         }
     }
-    let reserve = app.cfg.shell.reserve_top;
+    let reserve = app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide;
     let game = app.game;
+    let dock = app.cfg.shell.dock_bottom;
     for bar in &mut app.bars {
-        prepare_bar(bar, reserve, game);
+        prepare_bar(bar, reserve, game, dock);
     }
 }
 
 /// Idempotent: finds the HWND once it exists, styles it, places it over the
 /// top of its monitor and reserves the strip. Never re-sends unchanged state.
-fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
+fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool, dock: bool) {
     let scale = bar.ui.window().scale_factor();
     bar.scale = if scale > 0.0 { scale } else { bar.mon.scale };
     let h_logical = overlay_height(bar.mon.h as f32 / bar.scale);
-    bar.rect = (bar.mon.x, bar.mon.y, bar.mon.w, (h_logical * bar.scale).round() as i32);
+    let h_phys = (h_logical * bar.scale).round() as i32;
+    if bar.docked != dock {
+        bar.docked = dock;
+        bar.planner.reset();
+    }
+    // docked: the overlay hangs from the bottom edge of the monitor
+    let y_top = if dock { bar.mon.y + bar.mon.h - h_phys } else { bar.mon.y };
+    bar.rect = (bar.mon.x, y_top, bar.mon.w, h_phys);
     let (x, y, w, h) = bar.rect;
     if bar.hwnd.is_none() {
         bar.hwnd = hwnd_of(&bar.ui);
@@ -1610,10 +1684,69 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
             bar.appbar = AppBar::new();
         }
         if let Some(ab) = bar.appbar.as_mut() {
-            ab.reserve_top(x, y, w, (RESERVE_H * bar.scale).round() as i32);
+            let strip = (RESERVE_H * bar.scale).round() as i32;
+            if dock {
+                ab.reserve_edge(bar.mon.x, bar.mon.y + bar.mon.h - strip, w, strip, true);
+            } else {
+                ab.reserve_edge(x, y, w, strip, false);
+            }
         }
     } else if let Some(mut ab) = bar.appbar.take() {
         ab.release();
+    }
+}
+
+/// Auto-hide: slide the bar away when the pointer has been off it for a
+/// moment and nothing is open; bring it back at the top edge or when
+/// something opens.
+fn auto_hide_step(bar: &mut Bar, on: bool, now: Instant) {
+    let want_hidden = if !on {
+        bar.away_since = None;
+        false
+    } else {
+        let u = &bar.ui;
+        let busy = u.get_start_open() || u.get_pill_open() || u.get_qs_open() || u.get_menu_open() || u.get_wins_open()
+            || u.get_switch_open() || u.get_settings_open() || u.get_cards_open() || bar.kb_on;
+        let (cx, cy) = user::cursor();
+        let on_mon = cx >= bar.mon.x && cx < bar.mon.x + bar.mon.w && cy >= bar.mon.y && cy < bar.mon.y + bar.mon.h;
+        let (lx, ly) = ((cx - bar.rect.0) as f32 / bar.scale, (cy - bar.rect.1) as f32 / bar.scale);
+        let at_edge = on_mon && if bar.docked { cy >= bar.mon.y + bar.mon.h - 2 } else { cy <= bar.mon.y + 1 };
+        // over the islands or the band they sit in
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        let mut bottom = 0.0f32;
+        for h in bar.hits.iter().filter(|h| h.w > 0.5 && h.h > 0.5) {
+            x0 = x0.min(h.x);
+            x1 = x1.max(h.x + h.w);
+            bottom = bottom.max(h.y + h.h);
+        }
+        let over = on_mon && !bar.hidden && ly >= 0.0 && ly <= bottom + 12.0 && lx >= x0 - 24.0 && lx <= x1 + 24.0;
+        if busy || over || at_edge {
+            bar.away_since = None;
+            false
+        } else {
+            let since = *bar.away_since.get_or_insert(now);
+            bar.hidden || now.duration_since(since) > Duration::from_millis(700)
+        }
+    };
+    if want_hidden != bar.hidden {
+        bar.hidden = want_hidden;
+        bar.ui.set_bar_hidden(want_hidden);
+        bar.planner.reset();
+        bar.hide_anim = Some((now, bar.hide_k, if want_hidden { 1.0 } else { 0.0 }));
+    }
+    // the same ease-in-out and 320 ms as the islands' own slide
+    if let Some((t0, from, to)) = bar.hide_anim {
+        let p = (now.duration_since(t0).as_secs_f32() / 0.32).clamp(0.0, 1.0);
+        let e = if p < 0.5 { 2.0 * p * p } else { 1.0 - (2.0 - 2.0 * p).powi(2) / 2.0 };
+        bar.hide_k = from + (to - from) * e;
+        if p >= 1.0 {
+            bar.hide_anim = None;
+        }
+        if let (Some(s), Some(h)) = (bar.strip.as_mut(), bar.hwnd) {
+            let hgt = (RESERVE_H * bar.scale).round() as i32;
+            let off = (hgt as f32 * bar.hide_k) as i32;
+            s.slide(if bar.docked { bar.rect.1 + bar.rect.3 - hgt + off } else { bar.rect.1 - off }, Some(h));
+        }
     }
 }
 
@@ -1680,7 +1813,9 @@ fn update_winkey(app: &mut App) {
 fn tick_region(shared: &Shared) {
     let Ok(mut app) = shared.try_borrow_mut() else { return };
     let app = &mut *app;
-    let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+    let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+    let dock = app.cfg.shell.dock_bottom;
+    let auto_hide = app.cfg.shell.auto_hide && !game;
     let now = Instant::now();
     // the sung part of the lyric line, every frame (only with Follow along:
     // otherwise the whole line shows and nothing needs redrawing)
@@ -1705,14 +1840,20 @@ fn tick_region(shared: &Shared) {
     }
     for bar in &mut app.bars {
         if bar.hwnd.is_none() {
-            prepare_bar(bar, reserve, game);
+            prepare_bar(bar, reserve, game, dock);
             continue;
         }
+        let win_h = bar.rect.3 as f32 / bar.scale;
         let rects: Vec<Hit> = bar
             .ui
             .get_hit_rects()
             .iter()
-            .map(|r| Hit { x: r.x, y: r.y, w: r.w, h: r.h, r: r.r })
+            .map(|r| {
+                // docked: the UI is drawn upside down, so its rectangles are
+                // mirrored about the middle of the window
+                let y = if bar.docked { win_h - r.y - r.h } else { r.y };
+                Hit { x: r.x, y, w: r.w, h: r.h, r: r.r }
+            })
             .collect();
         if let (Some(region), Some(h)) = (bar.planner.update(&rects, now), bar.hwnd) {
             overlay::set_region(h, &region, bar.scale);
@@ -1723,6 +1864,7 @@ fn tick_region(shared: &Shared) {
             }
         }
         bar.hits = rects;
+        auto_hide_step(bar, auto_hide, now);
         // peeks and cards must show above Settings and the chat, which are
         // their own topmost windows: rise once when one opens
         let cards = bar.ui.get_cards_open();
@@ -1783,8 +1925,8 @@ fn tick_region(shared: &Shared) {
     if down && !app.mouse_was_down {
         let (cx, cy) = user::cursor();
         let inside = app.bars.iter().any(|b| {
-            let lx = (cx - b.mon.x) as f32 / b.scale;
-            let ly = (cy - b.mon.y) as f32 / b.scale;
+            let lx = (cx - b.rect.0) as f32 / b.scale;
+            let ly = (cy - b.rect.1) as f32 / b.scale;
             b.hits.iter().any(|r| !r.is_empty() && lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h)
         });
         if !inside {
@@ -2371,6 +2513,7 @@ fn tick_texts(shared: &Shared) {
         }
     }
     chat::tick(app);
+    prompter::tick(app);
 
     let old = std::mem::replace(&mut app.texts, t.clone());
     for bar in &app.bars {
@@ -3157,7 +3300,8 @@ fn apply_new_config(app: &mut App, new: Config) {
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
     }
-    let reserve_changed = new.shell.reserve_top != app.cfg.shell.reserve_top;
+    let reserve_changed = (new.shell.reserve_top && !new.shell.auto_hide) != (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide)
+        || new.shell.dock_bottom != app.cfg.shell.dock_bottom;
     if new.calendar != app.cfg.calendar {
         app.calendar.lock().unwrap().links = new.calendar.links.clone();
         app.agenda_key.0 = u64::MAX;
@@ -3168,9 +3312,10 @@ fn apply_new_config(app: &mut App, new: Config) {
         b.ui.set_orion_start(app.cfg.shell.orion_start);
     }
     if reserve_changed {
-        let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+        let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+        let dock = app.cfg.shell.dock_bottom;
         for bar in &mut app.bars {
-            prepare_bar(bar, reserve, game);
+            prepare_bar(bar, reserve, game, dock);
         }
     }
     update_winkey(app);
@@ -3242,6 +3387,10 @@ fn pretty_name(exe: &str, title: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+fn usage_path() -> std::path::PathBuf {
+    orion_platform::state::data_dir().join("apps-usage.json")
+}
+
 fn refresh_apps(app: &mut App) {
     let wins: Vec<OpenApp> = apps::list_windows();
     let fg = game::foreground_exe_name();
@@ -3271,49 +3420,52 @@ fn refresh_apps(app: &mut App) {
         let hidden = &app.cfg.apps.hidden;
         entries.retain(|(e, _, _)| !hidden.iter().any(|h| h.eq_ignore_ascii_case(&file_name_lower(&e.exe))));
     }
-    // Only the most recently used apps fit: remember who is in front, keep
-    // the top `max_shown`, in their usual order.
+    // Remember who is in front (how often, how lately), then give the slots
+    // to open apps first, then pinned ones, the most used first. The rest go
+    // behind the "…". Whoever makes the cut keeps their usual place.
     if let Some(f) = fg.as_deref() {
         if let Some((e, _, _)) = entries.iter().find(|(e, _, _)| file_name_lower(&e.exe) == f) {
-            let k = e.exe.to_lowercase();
-            if app.last_used.get(&k).copied().unwrap_or(0) != app.use_tick {
-                app.use_tick += 1;
-                app.last_used.insert(k, app.use_tick);
+            if app.usage.bump(&e.exe) {
+                app.usage_dirty = true;
             }
         }
     }
-    let max = app.cfg.apps.max_shown as usize;
-    if max > 0 && entries.len() > max {
-        let score = |e: &Entry| -> u64 {
-            let used = app.last_used.get(&e.exe.to_lowercase()).copied().unwrap_or(0);
-            // used apps first, then running ones, then pinned ones
-            used * 4 + if e.hwnds.is_empty() { 0 } else { 2 } + if e.pinned { 1 } else { 0 }
-        };
-        let mut order: Vec<usize> = (0..entries.len()).collect();
-        order.sort_by(|&a, &b| score(&entries[b].0).cmp(&score(&entries[a].0)).then(a.cmp(&b)));
-        let keep: HashSet<usize> = order.into_iter().take(max).collect();
-        let mut i = 0;
-        entries.retain(|_| {
-            let k = keep.contains(&i);
-            i += 1;
-            k
-        });
+    if app.usage_dirty && app.usage_saved.elapsed() > Duration::from_secs(30) {
+        app.usage.save(&usage_path());
+        app.usage_dirty = false;
+        app.usage_saved = Instant::now();
     }
-    let key: Vec<(String, usize, bool)> = entries
+    let max = app.cfg.apps.max_shown as usize;
+    let cands: Vec<orion_core::appsrank::Cand> =
+        entries.iter().map(|(e, _, _)| app.usage.cand(&e.exe, !e.hwnds.is_empty(), e.pinned)).collect();
+    let (shown, over) = orion_core::appsrank::split(&cands, max);
+    let mut slots: Vec<Option<(Entry, String, Option<Image>)>> = entries.into_iter().map(Some).collect();
+    let overflow: Vec<(Entry, String, Option<Image>)> = over.iter().filter_map(|&i| slots[i].take()).collect();
+    let mut entries: Vec<(Entry, String, Option<Image>)> = shown.iter().filter_map(|&i| slots[i].take()).collect();
+    let more_key = if overflow.is_empty() {
+        None
+    } else {
+        let names: Vec<String> = overflow.iter().map(|(e, _, _)| format!("{}:{}", e.exe, e.hwnds.len())).collect();
+        Some((format!("\u{2026}{}", names.join("|")), overflow.len(), false))
+    };
+    let mut key: Vec<(String, usize, bool)> = entries
         .iter()
         .map(|(e, _, _)| (e.exe.clone(), e.hwnds.len(), fg.as_deref() == Some(file_name_lower(&e.exe).as_str())))
         .collect();
+    let n_shown = key.len();
+    key.extend(more_key);
     if key == app.apps_key {
         // Window handles can change without the key changing.
         for ((e, _, _), old) in entries.into_iter().zip(app.entries.iter_mut()) {
             old.hwnds = e.hwnds;
         }
+        app.overflow = overflow;
         if app.launching.is_some() {
             show_launching(app);
         }
         return;
     }
-    let items: Vec<AppItem> = key
+    let mut items: Vec<AppItem> = key
         .iter()
         .zip(&entries)
         .map(|((exe, n, active), (_, name, lnk_icon))| {
@@ -3330,11 +3482,21 @@ fn refresh_apps(app: &mut App) {
                 running: *n > 0,
                 active: *active,
                 windows: *n as i32,
+                more: false,
             }
         })
         .collect();
+    let mut entries = entries;
+    if key.len() > n_shown {
+        items.push(AppItem { more: true, title: SharedString::from("More apps"), ..Default::default() });
+    }
     app.apps_key = key;
-    app.entries = entries.into_iter().map(|(e, _, _)| e).collect();
+    app.entries = entries.drain(..).map(|(e, _, _)| e).collect();
+    if app.entries.len() < items.len() {
+        // the "…" has no app behind it; keeps the indices lined up
+        app.entries.push(Entry { exe: String::new(), hwnds: Vec::new(), pinned: false, target: None });
+    }
+    app.overflow = overflow;
     show_launching(app);
     app.apps_model = items.clone();
     for bar in &app.bars {
@@ -3541,6 +3703,9 @@ fn sync_thumbs(bar: &mut Bar) {
             return;
         }
         let (x0, y0) = (ui.get_switch_x_t(), ui.get_switch_y_t());
+        let win_h = bar.rect.3 as f32 / bar.scale;
+        // docked: the card sits mirrored in the window, its contents upright
+        let dock_dy = if bar.docked { win_h - (y0 + ui.get_switch_h()) - y0 } else { 0.0 };
         let cols = ui.get_switch_cols().max(1) as usize;
         let (cw, th, gap, pad) = (ui.get_sw_card(), ui.get_sw_thumb(), ui.get_sw_gap(), ui.get_sw_pad());
         let ch = th + 46.0;
@@ -3555,7 +3720,7 @@ fn sync_thumbs(bar: &mut Bar) {
                 let x = x0 + pad + c * (cw + gap) + 6.0;
                 // a strip at the top of each card stays clear for the number
                 // and the close button (the live preview always draws on top)
-                let y = y0 + pad + r * (ch + gap) + 30.0;
+                let y = y0 + pad + r * (ch + gap) + 30.0 + dock_dy;
                 let (w, hh) = (cw - 12.0, th - 36.0);
                 (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
             })
@@ -3568,6 +3733,8 @@ fn sync_thumbs(bar: &mut Bar) {
         return;
     }
     let (x0, y0) = (ui.get_wins_x_t(), ui.get_wins_y_t());
+    let win_h = bar.rect.3 as f32 / bar.scale;
+    let dock_dy = if bar.docked { win_h - (y0 + ui.get_wins_h_t()) - y0 } else { 0.0 };
     let cols = ui.get_wins_cols().max(1) as usize;
     let s = bar.scale;
     let wanted: Vec<(RawHwnd, (i32, i32, i32, i32))> = bar
@@ -3577,7 +3744,7 @@ fn sync_thumbs(bar: &mut Bar) {
         .map(|(k, &(h, _))| {
             let (c, r) = ((k % cols) as f32, (k / cols) as f32);
             let x = x0 + WINS_PAD + c * (CARD_W + CARD_GAP) + 4.0 + 6.0;
-            let y = y0 + WINS_PAD + r * (CARD_TITLE + THUMB_H + CARD_GAP) + CARD_TITLE + 6.0;
+            let y = y0 + WINS_PAD + r * (CARD_TITLE + THUMB_H + CARD_GAP) + CARD_TITLE + 6.0 + dock_dy;
             let (w, hh) = (CARD_W - 8.0 - 12.0, THUMB_H - 4.0 - 12.0);
             (h, ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (hh * s).round() as i32))
         })
@@ -4028,7 +4195,8 @@ fn rebuild_theme(app: &mut App) {
 /// own scale and made everything jump (v12).
 fn apply_size(app: &mut App) {
     let f = app.cfg.appearance.size_factor();
-    let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+    let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+    let dock = app.cfg.shell.dock_bottom;
     if (f - app.size_applied).abs() > 0.001 {
         app.size_applied = f;
         app.size_win = (false, false);
@@ -4036,7 +4204,7 @@ fn apply_size(app: &mut App) {
             let want = bar.mon.scale * f;
             if (bar.ui.window().scale_factor() - want).abs() > 0.001 {
                 bar.ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: want });
-                prepare_bar(bar, reserve, game);
+                prepare_bar(bar, reserve, game, dock);
                 bar.planner.reset();
             }
         }
@@ -4106,10 +4274,12 @@ fn apply_glass(app: &mut App) {
             }
         }
         let hgt = (RESERVE_H * bar.scale).round() as i32;
+        let off = (hgt as f32 * bar.hide_k) as i32;
+        let ys = if bar.docked { y + bh - hgt + off } else { y - off };
         if strip_on {
             match bar.strip.as_mut() {
-                Some(s) => s.update(x, y, w, hgt, strip_tint, Some(h)),
-                None => bar.strip = glass::Strip::new(x, y, w, hgt, strip_tint),
+                Some(s) => s.update(x, ys, w, hgt, strip_tint, Some(h)),
+                None => bar.strip = glass::Strip::new(x, ys, w, hgt, strip_tint),
             }
         } else {
             bar.strip = None;

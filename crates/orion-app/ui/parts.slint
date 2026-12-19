@@ -16,6 +16,8 @@ export struct AppItem {
     active: bool,
     // open windows of this app (0 = pinned, not running)
     windows: int,
+    // the "…" at the end: the apps that did not fit
+    more: bool,
 }
 
 // An app in the memory card: name, "1.2 GB", share of the biggest.
@@ -70,6 +72,9 @@ export struct MenuItem {
     header: bool,
     danger: bool,
     checked: bool,
+    // an app's own icon (the apps behind the "…")
+    image: image,
+    has-image: bool,
 }
 
 export struct NotifItem {
@@ -98,6 +103,12 @@ export struct Palette {
 
 // Light or dark mode: the colour of the faint overlays (hover tints, lines,
 // secondary text) that sit on the islands and panels.
+// The bar sits at the bottom of the screen: its layer is turned upside down
+// and everything that must read the right way up turns itself back.
+export global Dock {
+    in-out property <bool> flip: false;
+}
+
 export global Ink {
     in-out property <bool> light;
     out property <color> fg: Ink.light ? #15171d : #ffffff;
@@ -253,6 +264,7 @@ export component Island inherits Rectangle {
     in property <length> radius: self.height / 2;
     background: @linear-gradient(180deg, c-top 0%, c-bottom 100%);
     border-radius: self.radius;
+    transform-scale-y: Dock.flip ? -100% : 100%;
 }
 
 // Small round button with a glyph, used for media controls.

@@ -25,11 +25,15 @@ pub struct WidgetsConfig {
     pub claude_usage: bool,
     /// Show made-up figures (marked "Sample data") instead of real ones.
     pub sample: bool,
+    /// Teleprompter: speech language tag ("" = Windows' own, "en-US", "fr-FR").
+    pub prompter_language: String,
+    /// Ctrl+Alt+P opens it, Ctrl+Alt+Down / Up move through the script.
+    pub prompter_hotkeys: bool,
 }
 
 impl Default for WidgetsConfig {
     fn default() -> Self {
-        Self { claude_usage: true, sample: false }
+        Self { claude_usage: true, sample: false, prompter_language: String::new(), prompter_hotkeys: true }
     }
 }
 
@@ -96,6 +100,12 @@ pub struct ShellConfig {
     pub tray_icons: bool,
     /// Orion takes the volume keys so the Windows volume pop-up stays away.
     pub hide_volume_osd: bool,
+    /// The bar slips off the top of the screen when the pointer is away and
+    /// comes back when it touches the top edge.
+    pub auto_hide: bool,
+    /// The bar and everything that opens from it sit at the bottom edge
+    /// of the screen, like the Windows taskbar.
+    pub dock_bottom: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -311,7 +321,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true, auto_hide: false, dock_bottom: false }
     }
 }
 impl Default for AppsConfig {

@@ -2981,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "orion"
-version = "0.0.24"
+version = "0.0.30"
 dependencies = [
  "chrono",
  "orion-core",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "orion-core"
-version = "0.0.24"
+version = "0.0.30"
 dependencies = [
  "chrono",
  "serde",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "orion-guard"
-version = "0.0.24"
+version = "0.0.30"
 dependencies = [
  "orion-platform",
  "tracing",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "orion-helper"
-version = "0.0.24"
+version = "0.0.30"
 dependencies = [
  "orion-platform",
  "tracing",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "orion-platform"
-version = "0.0.24"
+version = "0.0.30"
 dependencies = [
  "chrono",
  "image",

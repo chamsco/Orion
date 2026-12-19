@@ -33,7 +33,7 @@ fn solid(w: u32, h: u32, c: [u8; 4]) -> Image {
 }
 
 fn mi(id: &str, label: &str, icon: &str, header: bool, danger: bool, checked: bool) -> MenuItem {
-    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header, danger, checked }
+    MenuItem { id: id.into(), label: label.into(), icon: icon.into(), header, danger, checked, image: Default::default(), has_image: false }
 }
 
 fn main() {
@@ -50,6 +50,9 @@ fn main() {
     window.set_size(slint::PhysicalSize::new(w, h));
 
     let ui = BarWindow::new().unwrap();
+    if std::env::var_os("DOCK").is_some() {
+        ui.global::<Dock>().set_flip(true);
+    }
 
     // liquid joins, rendered as pictures (orion-core liquid.rs)
     {
@@ -90,8 +93,11 @@ fn main() {
                 "Bb" | "Capy" | "Cauldron" => 0,
                 _ => 1,
             },
+            more: false,
         })
         .collect();
+    let mut apps = apps;
+    apps.push(AppItem { more: true, title: "More apps".into(), ..Default::default() });
     let n_apps = apps.len();
     ui.set_apps(slint::ModelRc::new(slint::VecModel::from(apps)));
     ui.set_has_media(true);
@@ -872,6 +878,7 @@ fn main() {
         ui.hide().unwrap();
         render_settings(&window, &t, &out, &bg, &bar_px, w, h, pill, theme);
         render_chat(&window, &t, &out, &bg, &bar_px, w, h, pill, theme);
+        render_prompter(&window, &t, &out, &bg);
     }
 }
 
@@ -1110,4 +1117,49 @@ fn render_settings(
     ui.set_page(0);
     frame("settings-feedback", 6);
     ui.set_fb_open(false);
+}
+
+fn render_prompter(window: &Rc<MinimalSoftwareWindow>, t: &Rc<Cell<Duration>>, out: &std::path::Path, bg: &image::RgbaImage) {
+    let (w, h) = (780u32, 300u32);
+    window.set_size(slint::PhysicalSize::new(w, h));
+    let ui = PrompterWindow::new().unwrap();
+    ui.show().unwrap();
+    let buf = RefCell::new(vec![PremultipliedRgbaColor::default(); (w * h) as usize]);
+    let line = |text: &str, kind: i32| PLine { text: text.into(), kind };
+    let scenes: Vec<(&str, bool)> = vec![("prompter-edit", false), ("prompter-read", true)];
+    for (name, reading) in scenes {
+        ui.set_reading(reading);
+        ui.set_script(if reading { "".into() } else { "Hello and welcome to the channel.\nToday we look at a small tool for Windows.".into() });
+        ui.set_status("\u{201c}today we look at a small tool\u{201d}".into());
+        ui.set_listening(true);
+        ui.set_progress("2 / 9".into());
+        ui.set_lines(slint::ModelRc::new(slint::VecModel::from(vec![
+            line("Hello and welcome to the channel.", -1),
+            line("Today we look at a small tool for Windows that replaces the taskbar.", 0),
+            line("It sits at the top of every screen.", 1),
+            line("Let's see how it works.", 1),
+        ])));
+        for _ in 0..10 {
+            t.set(t.get() + Duration::from_millis(60));
+            slint::platform::update_timers_and_animations();
+            window.request_redraw();
+            let mut b = buf.borrow_mut();
+            window.draw_if_needed(|r| {
+                r.render(&mut b, w as usize);
+            });
+        }
+        let b = buf.borrow();
+        let mut img = image::imageops::resize(bg, 1000, 420, image::imageops::FilterType::Triangle);
+        for y in 0..h {
+            for x in 0..w {
+                let sp = b[(y * w + x) as usize];
+                let (xx, yy) = (110 + x, 20 + y);
+                let p = *img.get_pixel(xx, yy);
+                let a = sp.alpha as u32;
+                let mix = |src: u8, dst: u8| (src as u32 + dst as u32 * (255 - a) / 255).min(255) as u8;
+                img.put_pixel(xx, yy, image::Rgba([mix(sp.red, p[0]), mix(sp.green, p[1]), mix(sp.blue, p[2]), 255]));
+            }
+        }
+        img.save(out.join(format!("{name}.png"))).unwrap();
+    }
 }

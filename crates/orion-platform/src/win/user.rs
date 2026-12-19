@@ -50,6 +50,12 @@ pub fn first_name() -> String {
 
 /// Open a file, folder, program or URI (e.g. "ms-settings:dateandtime")
 /// the way Explorer would.
+/// Ctrl or Alt is physically down.
+pub fn ctrl_alt_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 || GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
+
 pub fn shift_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
     unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 }

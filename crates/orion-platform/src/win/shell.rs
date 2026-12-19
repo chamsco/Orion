@@ -7,7 +7,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP, APPBARDATA,
+    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -89,6 +89,12 @@ impl AppBar {
     /// Reserve `height_px` at the top of the monitor whose top-left is (x, y)
     /// and which is `width_px` wide. Call again after display changes.
     pub fn reserve_top(&mut self, x: i32, y: i32, width_px: i32, height_px: i32) {
+        self.reserve_edge(x, y, width_px, height_px, false);
+    }
+
+    /// The same at the top or, with `bottom`, at the bottom edge: (x, y) is
+    /// the top-left of the strip to keep clear.
+    pub fn reserve_edge(&mut self, x: i32, y: i32, width_px: i32, height_px: i32, bottom: bool) {
         // Re-sending the same position makes Explorer re-layout every window
         // (visible flashing), so only talk to the shell when something changed.
         if self.registered && self.last == Some((x, y, width_px, height_px)) {
@@ -108,10 +114,14 @@ impl AppBar {
                     return;
                 }
             }
-            abd.uEdge = ABE_TOP;
+            abd.uEdge = if bottom { ABE_BOTTOM } else { ABE_TOP };
             abd.rc = RECT { left: x, top: y, right: x + width_px, bottom: y + height_px };
             SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-            abd.rc.bottom = abd.rc.top + height_px;
+            if bottom {
+                abd.rc.top = abd.rc.bottom - height_px;
+            } else {
+                abd.rc.bottom = abd.rc.top + height_px;
+            }
             SHAppBarMessage(ABM_SETPOS, &mut abd);
             self.last = Some((x, y, width_px, height_px));
         }

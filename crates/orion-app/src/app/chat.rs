@@ -294,7 +294,13 @@ pub(super) fn place(app: &App) {
     let (pl, pw, pb) = (b.ui.get_pill_left(), b.ui.get_pill_width(), b.ui.get_pill_bottom());
     let w = 560.0f32;
     let x = (pl + pw / 2.0 - w / 2.0).clamp(8.0, (bar_w - w - 8.0).max(8.0));
-    let y = pb + 9.0;
+    let y = if b.docked {
+        let wh = ui.window().size().height as f32 / ui.window().scale_factor().max(0.1);
+        let bar_h = bw.size().height as f32 / s;
+        (bar_h - pb) - 14.0 - wh
+    } else {
+        pb + 9.0
+    };
     for bar in &app.bars {
         bar.ui.set_set_x(x);
         bar.ui.set_set_y(y);
