@@ -145,6 +145,13 @@ impl Strip {
         self.rect = (x, y, w, hgt);
     }
 
+    /// Move it to a new `y` (auto-hide sliding), keeping its size and tint.
+    pub fn slide(&mut self, y: i32, above: Option<RawHwnd>) {
+        let (x, _, w, hgt) = self.rect;
+        let tint = self.tint;
+        self.update(x, y, w, hgt, tint, above);
+    }
+
     pub fn set_visible(&self, on: bool) {
         unsafe {
             let _ = ShowWindow(hwnd(self.h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });

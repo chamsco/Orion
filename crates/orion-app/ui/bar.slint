@@ -2416,7 +2416,9 @@ export component BarWindow inherits Window {
         y: root.boot-ph == 0 ? -root.ph - 8px : root.top;
         border-radius: root.boot-ph < 3 ? root.ph / 2 : root.pill-r-t;
         clip: true;
-        animate y { duration: 780ms; easing: cubic-bezier(0.3, 1.18, 0.5, 1); }
+        // the drop-in at start-up only: afterwards the pill follows `top` (auto-hide)
+        // like the other islands instead of adding its own bouncy animation
+        animate y { duration: root.boot-done ? 0ms : 780ms; easing: cubic-bezier(0.3, 1.18, 0.5, 1); }
         animate width { duration: root.boot-ph <= 3 && !root.started ? 650ms : 420ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate height { duration: 450ms; easing: cubic-bezier(0.25, 1.06, 0.4, 1); }
         animate border-radius { duration: 320ms; easing: ease-out-quart; }

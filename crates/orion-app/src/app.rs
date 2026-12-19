@@ -80,6 +80,10 @@ struct Bar {
     /// Auto-hide: the bar is slid away; since when the pointer has been off it.
     hidden: bool,
     away_since: Option<Instant>,
+    /// How far the bar has slid away (0 in view, 1 gone) and the slide in
+    /// progress (start, from, to); the frosted strip follows it.
+    hide_k: f32,
+    hide_anim: Option<(Instant, f32, f32)>,
     prev_fg: Option<RawHwnd>,
     /// A window shown in front while its card in the window peek is hovered.
     looking: Option<apps::Shown>,
@@ -1355,6 +1359,8 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         start_focused: false,
         hidden: false,
         away_since: None,
+        hide_k: 0.0,
+        hide_anim: None,
         prev_fg: None,
         looking: None,
         strip: None,
@@ -1709,6 +1715,20 @@ fn auto_hide_step(bar: &mut Bar, on: bool, now: Instant) {
         bar.hidden = want_hidden;
         bar.ui.set_bar_hidden(want_hidden);
         bar.planner.reset();
+        bar.hide_anim = Some((now, bar.hide_k, if want_hidden { 1.0 } else { 0.0 }));
+    }
+    // the same ease-in-out and 320 ms as the islands' own slide
+    if let Some((t0, from, to)) = bar.hide_anim {
+        let p = (now.duration_since(t0).as_secs_f32() / 0.32).clamp(0.0, 1.0);
+        let e = if p < 0.5 { 2.0 * p * p } else { 1.0 - (2.0 - 2.0 * p).powi(2) / 2.0 };
+        bar.hide_k = from + (to - from) * e;
+        if p >= 1.0 {
+            bar.hide_anim = None;
+        }
+        if let (Some(s), Some(h)) = (bar.strip.as_mut(), bar.hwnd) {
+            let hgt = (RESERVE_H * bar.scale).round() as i32;
+            s.slide(bar.rect.1 - (hgt as f32 * bar.hide_k) as i32, Some(h));
+        }
     }
 }
 
@@ -4221,10 +4241,11 @@ fn apply_glass(app: &mut App) {
             }
         }
         let hgt = (RESERVE_H * bar.scale).round() as i32;
+        let ys = y - (hgt as f32 * bar.hide_k) as i32;
         if strip_on {
             match bar.strip.as_mut() {
-                Some(s) => s.update(x, y, w, hgt, strip_tint, Some(h)),
-                None => bar.strip = glass::Strip::new(x, y, w, hgt, strip_tint),
+                Some(s) => s.update(x, ys, w, hgt, strip_tint, Some(h)),
+                None => bar.strip = glass::Strip::new(x, ys, w, hgt, strip_tint),
             }
         } else {
             bar.strip = None;
