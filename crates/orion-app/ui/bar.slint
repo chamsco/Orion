@@ -508,8 +508,22 @@ export component BarWindow inherits Window {
     public function close-start() {
         root.start-open = false;
     }
+    // The search box is not visible for the first moments (the panel fades
+    // in) and the window may not have the keyboard yet, so ask for the focus
+    // again for a short while: typing right after opening Start then lands
+    // in the search box.
+    property <int> sf-n: 99;
+    Timer {
+        interval: 40ms;
+        running: root.start-open && root.sf-n < 25;
+        triggered => {
+            start-panel.focus-search();
+            root.sf-n += 1;
+        }
+    }
     changed start-open => {
         if (self.start-open) {
+            root.sf-n = 0;
             start-panel.reset();
             root.pill-open = false;
             root.qs-open = false;
@@ -520,7 +534,10 @@ export component BarWindow inherits Window {
     }
 
     // ---- geometry ----
-    property <length> top: 8px;
+    // auto-hide: the whole bar slips up off the screen
+    in property <bool> bar-hidden: false;
+    property <length> top: root.bar-hidden ? -(root.ih + 16px) : 8px;
+    animate top { duration: 320ms; easing: ease-in-out; }
     property <length> ih: 30px;      // island height
     property <length> ph: 33px;      // pill height when closed
     in property <length> gap: 10px;

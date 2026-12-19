@@ -100,6 +100,9 @@ pub struct ShellConfig {
     pub tray_icons: bool,
     /// Orion takes the volume keys so the Windows volume pop-up stays away.
     pub hide_volume_osd: bool,
+    /// The bar slips off the top of the screen when the pointer is away and
+    /// comes back when it touches the top edge.
+    pub auto_hide: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -315,7 +318,7 @@ impl Default for Config {
 }
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true }
+        Self { reserve_top: true, hide_taskbar: true, orion_start: true, alt_tab: true, admin_helper: false, auto_update: true, peek_on_hover: true, tray_icons: true, hide_volume_osd: true, auto_hide: false }
     }
 }
 impl Default for AppsConfig {

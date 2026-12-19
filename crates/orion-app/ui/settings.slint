@@ -357,6 +357,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> name;
     in-out property <bool> hide-taskbar;
     in-out property <bool> reserve-top;
+    in-out property <bool> auto-hide;
     in-out property <bool> orion-start;
     in-out property <bool> alt-tab;
     in-out property <bool> admin-helper;
@@ -1736,6 +1737,15 @@ export component SettingsWindow inherits Window {
                         help: "Maximised windows start under the islands instead of behind them.";
                         Toggle {
                             on <=> root.reserve-top;
+                            toggled => { root.changed(); }
+                        }
+                    }
+                    Line { }
+                    Row {
+                        title: "Hide the bar when not in use";
+                        help: "The bar slips off the top of the screen when the pointer is away; touch the top edge to bring it back. Windows then use the whole screen.";
+                        Toggle {
+                            on <=> root.auto-hide;
                             toggled => { root.changed(); }
                         }
                     }

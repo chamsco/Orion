@@ -176,6 +176,7 @@ fn fill(ui: &SettingsWindow, cfg: &Config) {
     ui.set_name(cfg.appearance.name.clone().into());
     ui.set_hide_taskbar(cfg.shell.hide_taskbar);
     ui.set_reserve_top(cfg.shell.reserve_top);
+    ui.set_auto_hide(cfg.shell.auto_hide);
     ui.set_orion_start(cfg.shell.orion_start);
     ui.set_alt_tab(cfg.shell.alt_tab);
     ui.set_admin_helper(cfg.shell.admin_helper);
@@ -243,6 +244,7 @@ fn read(ui: &SettingsWindow, old: &Config) -> Config {
     c.appearance.name = ui.get_name().trim().to_string();
     c.shell.hide_taskbar = ui.get_hide_taskbar();
     c.shell.reserve_top = ui.get_reserve_top();
+    c.shell.auto_hide = ui.get_auto_hide();
     c.shell.orion_start = ui.get_orion_start();
     c.shell.alt_tab = ui.get_alt_tab();
     c.shell.admin_helper = ui.get_admin_helper();

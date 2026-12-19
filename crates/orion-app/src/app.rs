@@ -77,6 +77,9 @@ struct Bar {
     /// it has had focus since; the window to give focus back to.
     kb_on: bool,
     start_focused: bool,
+    /// Auto-hide: the bar is slid away; since when the pointer has been off it.
+    hidden: bool,
+    away_since: Option<Instant>,
     prev_fg: Option<RawHwnd>,
     /// A window shown in front while its card in the window peek is hovered.
     looking: Option<apps::Shown>,
@@ -1345,6 +1348,8 @@ fn make_bar(shared: &Shared, mon: Monitor, idx: usize) -> Bar {
         thumbs: Thumbs::default(),
         kb_on: false,
         start_focused: false,
+        hidden: false,
+        away_since: None,
         prev_fg: None,
         looking: None,
         strip: None,
@@ -1577,7 +1582,7 @@ fn sync_monitors(shared: &Shared) {
             let _ = b.ui.hide();
         }
     }
-    let reserve = app.cfg.shell.reserve_top;
+    let reserve = app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide;
     let game = app.game;
     for bar in &mut app.bars {
         prepare_bar(bar, reserve, game);
@@ -1620,6 +1625,45 @@ fn prepare_bar(bar: &mut Bar, reserve_top: bool, game: bool) {
         }
     } else if let Some(mut ab) = bar.appbar.take() {
         ab.release();
+    }
+}
+
+/// Auto-hide: slide the bar away when the pointer has been off it for a
+/// moment and nothing is open; bring it back at the top edge or when
+/// something opens.
+fn auto_hide_step(bar: &mut Bar, on: bool, now: Instant) {
+    let want_hidden = if !on {
+        bar.away_since = None;
+        false
+    } else {
+        let u = &bar.ui;
+        let busy = u.get_start_open() || u.get_pill_open() || u.get_qs_open() || u.get_menu_open() || u.get_wins_open()
+            || u.get_switch_open() || u.get_settings_open() || u.get_cards_open() || bar.kb_on;
+        let (cx, cy) = user::cursor();
+        let on_mon = cx >= bar.mon.x && cx < bar.mon.x + bar.mon.w && cy >= bar.mon.y && cy < bar.mon.y + bar.mon.h;
+        let (lx, ly) = ((cx - bar.rect.0) as f32 / bar.scale, (cy - bar.rect.1) as f32 / bar.scale);
+        let at_edge = on_mon && cy <= bar.mon.y + 1;
+        // over the islands or the band they sit in
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        let mut bottom = 0.0f32;
+        for h in bar.hits.iter().filter(|h| h.w > 0.5 && h.h > 0.5) {
+            x0 = x0.min(h.x);
+            x1 = x1.max(h.x + h.w);
+            bottom = bottom.max(h.y + h.h);
+        }
+        let over = on_mon && !bar.hidden && ly >= 0.0 && ly <= bottom + 12.0 && lx >= x0 - 24.0 && lx <= x1 + 24.0;
+        if busy || over || at_edge {
+            bar.away_since = None;
+            false
+        } else {
+            let since = *bar.away_since.get_or_insert(now);
+            bar.hidden || now.duration_since(since) > Duration::from_millis(700)
+        }
+    };
+    if want_hidden != bar.hidden {
+        bar.hidden = want_hidden;
+        bar.ui.set_bar_hidden(want_hidden);
+        bar.planner.reset();
     }
 }
 
@@ -1686,7 +1730,8 @@ fn update_winkey(app: &mut App) {
 fn tick_region(shared: &Shared) {
     let Ok(mut app) = shared.try_borrow_mut() else { return };
     let app = &mut *app;
-    let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+    let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
+    let auto_hide = app.cfg.shell.auto_hide && !game;
     let now = Instant::now();
     // the sung part of the lyric line, every frame (only with Follow along:
     // otherwise the whole line shows and nothing needs redrawing)
@@ -1729,6 +1774,7 @@ fn tick_region(shared: &Shared) {
             }
         }
         bar.hits = rects;
+        auto_hide_step(bar, auto_hide, now);
         // peeks and cards must show above Settings and the chat, which are
         // their own topmost windows: rise once when one opens
         let cards = bar.ui.get_cards_open();
@@ -3164,7 +3210,7 @@ fn apply_new_config(app: &mut App, new: Config) {
     if new.apps != app.cfg.apps {
         app.apps_key.clear();
     }
-    let reserve_changed = new.shell.reserve_top != app.cfg.shell.reserve_top;
+    let reserve_changed = (new.shell.reserve_top && !new.shell.auto_hide) != (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide);
     if new.calendar != app.cfg.calendar {
         app.calendar.lock().unwrap().links = new.calendar.links.clone();
         app.agenda_key.0 = u64::MAX;
@@ -3175,7 +3221,7 @@ fn apply_new_config(app: &mut App, new: Config) {
         b.ui.set_orion_start(app.cfg.shell.orion_start);
     }
     if reserve_changed {
-        let (reserve, game) = (app.cfg.shell.reserve_top, app.game);
+        let (reserve, game) = (app.cfg.shell.reserve_top && !app.cfg.shell.auto_hide, app.game);
         for bar in &mut app.bars {
             prepare_bar(bar, reserve, game);
         }
