@@ -101,6 +101,18 @@ export component StartPanel inherits Rectangle {
     property <StartApp> cur: root.results[root.sel];
 
     fs := FocusScope {
+        // the search TextInput eats Up/Down for its cursor, so catch them before it
+        capture-key-pressed(e) => {
+            if (root.query != "" && e.text == Key.DownArrow) {
+                root.sel = min(root.sel + 1, max(0, min(8, root.results.length) - 1));
+                return accept;
+            }
+            if (root.query != "" && e.text == Key.UpArrow) {
+                root.sel = max(root.sel - 1, 0);
+                return accept;
+            }
+            reject
+        }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 if (root.query != "") {
@@ -112,14 +124,6 @@ export component StartPanel inherits Rectangle {
                 } else {
                     root.close();
                 }
-                return accept;
-            }
-            if (e.text == Key.DownArrow) {
-                root.sel = min(root.sel + 1, max(0, root.results.length - 1));
-                return accept;
-            }
-            if (e.text == Key.UpArrow) {
-                root.sel = max(root.sel - 1, 0);
                 return accept;
             }
             reject
